@@ -17,6 +17,7 @@ mobile/android/out/
 mobile/android/toolchain/
 *.idsig
 *.keystore
+!.github/keystores/*.keystore
 
 # local test/build scratch
 electron-*.txt

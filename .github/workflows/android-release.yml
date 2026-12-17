@@ -85,7 +85,7 @@ jobs:
         run: |
           ok=0
           for attempt in 1 2 3; do
-            if npm run tauri -- android build --apk --ci; then
+            if npm run tauri -- android build --apk --ci --target aarch64; then
               ok=1
               break
             fi
@@ -96,15 +96,23 @@ jobs:
             exit 1
           fi
 
+      - name: Upload unsigned APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diehao-mcc-android-unsigned
+          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*-unsigned.apk
+          if-no-files-found: ignore
+
       - name: Sign with the user's Android release key
         run: |
           umask 077
           keystore="$GITHUB_WORKSPACE/.github/keystores/dsh-release.keystore"
           : "${keystore:?Missing signing keystore}"
-          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -maxdepth 1 -name '*-unsigned.apk' | head -n 1)
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' | head -n 1)
           : "${unsigned:?Missing unsigned APK}"
           aligned="$RUNNER_TEMP/diehao-mcc-aligned.apk"
-          out="$RUNNER_TEMP/Diehao-MCC-0.9.1-android-release.apk"
+          out="$RUNNER_TEMP/Diehao-MCC-0.9.1-android-arm64-release.apk"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
             --ks "$keystore" --ks-key-alias dsh \
@@ -116,6 +124,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: diehao-mcc-android-release
-          path: ${{ runner.temp }}/Diehao-MCC-0.9.1-android-release.apk
+          name: diehao-mcc-android-arm64-release
+          path: ${{ runner.temp }}/Diehao-MCC-0.9.1-android-arm64-release.apk
           if-no-files-found: error

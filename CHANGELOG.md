@@ -5,7 +5,9 @@
 - 桌面端：每个账号自动获得独立浏览器指纹（`hardwareConcurrency`、`deviceMemory`、屏幕分辨率、WebGL vendor/renderer、Canvas 噪声），同一账号重启后保持不变。
 - 桌面端：Windows WebView2 增加 WebRTC IP 防泄漏参数。
 - 弹窗 / 小豆 SSO 窗口沿用账号指纹。
-- 文档：新增《09-指纹隔离说明》。
+- Android：新增「叠号账号中心 + 指挥中心」版本，底部第 4 个「指挥」标签内嵌 MCC 控制面；保留叠号原生的多端加密同步，可把桌面端账号登录态同步到手机。
+- Android：GitHub Actions 构建 universal APK，使用公开的 DSH 示例签名密钥（`dsh-release.keystore`）签名以便覆盖升级；包名 `com.mcc.diehao`。
+- 文档：新增《09-指纹隔离说明》《10-安卓版说明》。
 
 ## 0.9.0 — 2026-12-17
 

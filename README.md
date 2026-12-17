@@ -25,7 +25,7 @@
 | --- | --- |
 | Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.1-x64-setup.exe` |
 | Windows 便携版 | `release/MCC-Command-Center-0.9.1-x64-portable.exe` |
-| Android 叠号版（账号中心 + 指挥中心） | GitHub Releases：`Diehao-MCC-0.9.1-android-universal-release.apk` |
+| Android 叠号版（账号中心 + 指挥中心） | GitHub Releases：`Diehao-MCC-0.9.1-android-arm64-release.apk` |
 | Android 指挥中心轻量版 | `release/MCC-Command-Center.apk` |
 
 首次使用在桌面端「指挥中心」标签页填写服务器地址和配对令牌；手机端连点屏幕右上角三次填写同样的地址和令牌。服务器地址与令牌由你在自己的 VPS 上生成，不随仓库发布。
@@ -72,7 +72,7 @@ sudo bash deploy/install-vps.sh
 
 **只使用指挥中心**：安装 `release/MCC-Command-Center.apk`。连点右上角三次 → 填服务器地址与配对令牌 → 保存并重新加载。
 
-**手机上也要管理 AI 账号**：安装 GitHub Releases 里的 `Diehao-MCC-0.9.1-android-universal-release.apk`（叠号 Android 版）。它在叠号移动端账号中心的基础上增加底部「指挥」标签：
+**手机上也要管理 AI 账号**：安装 GitHub Releases 里的 `Diehao-MCC-0.9.1-android-arm64-release.apk`（叠号 Android 版）。它在叠号移动端账号中心的基础上增加底部「指挥」标签：
 
 - 先用桌面端「多端加密同步」→「开启共享」二维码，手机端「我的 → 多端加密同步 → 扫码直接同步」把账号和 Cookie 传过去；
 - 底部「指挥」→ 连接设置 → 填控制面地址和配对令牌；
