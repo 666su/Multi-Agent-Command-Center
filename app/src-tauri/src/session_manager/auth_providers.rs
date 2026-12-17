@@ -2148,6 +2148,7 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid: uuid.clone(),
     };
+    #[cfg(desktop)]
     let fingerprint_js = platform::build_fingerprint_init_js(&format!(
       "{}:{}",
       key.provider_id.as_str(),

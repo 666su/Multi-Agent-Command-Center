@@ -17,7 +17,7 @@
 - **DSH ACP**：通过官方 Agent Client Protocol（stdio JSON-RPC）驱动 DSH；每个任务独立进程、会话、工作区；会话可持久化恢复。
 - **凭证保险库**：Windows DPAPI / Linux AES-256-GCM，SQLite 只存密文，接口不回显；日志、事件、审计统一脱敏。
 - **审批与安全**：默认人工审批；工作区白名单校验；下载防目录穿越；每任务独立子进程，不触碰你正在使用的 DSH GUI 会话。
-- **多端互通**：桌面端、手机端连接同一 VPS；任务、审批、产物共享。账号原生网页的登录态保存在各自桌面端的 WebView2 配置中，不上传 VPS。
+- **多端互通**：桌面端、手机端连接同一 VPS；任务、审批、产物共享。叠号 Android 版还支持用叠号原生的多端加密同步，把桌面端账号和登录态传给手机；账号原生网页的登录态保存在各自设备的隔离配置中，不上传 VPS。
 
 ## 下载
 
@@ -25,7 +25,8 @@
 | --- | --- |
 | Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.1-x64-setup.exe` |
 | Windows 便携版 | `release/MCC-Command-Center-0.9.1-x64-portable.exe` |
-| Android 客户端 | `release/MCC-Command-Center.apk` |
+| Android 叠号版（账号中心 + 指挥中心） | GitHub Releases：`Diehao-MCC-0.9.1-android-universal-release.apk` |
+| Android 指挥中心轻量版 | `release/MCC-Command-Center.apk` |
 
 首次使用在桌面端「指挥中心」标签页填写服务器地址和配对令牌；手机端连点屏幕右上角三次填写同样的地址和令牌。服务器地址与令牌由你在自己的 VPS 上生成，不随仓库发布。
 
@@ -37,6 +38,7 @@
   └─ 「指挥中心」标签页 iframe ─┐
                                ├── HTTP/HTTPS ── nginx ── 127.0.0.1:47321
 Android APK (WebView) ─────────┘                             │
+Android 叠号版（账号中心 + 指挥中心）─ 同一控制面 / 叠号多端同步 ─┘
                                                               ▼
                                                   控制面 Node + SQLite
                                                               │
@@ -68,7 +70,13 @@ sudo bash deploy/install-vps.sh
 
 ### 3. 手机端
 
-安装 `release/MCC-Command-Center.apk`。连点右上角三次 → 填服务器地址与配对令牌 → 保存并重新加载。
+**只使用指挥中心**：安装 `release/MCC-Command-Center.apk`。连点右上角三次 → 填服务器地址与配对令牌 → 保存并重新加载。
+
+**手机上也要管理 AI 账号**：安装 GitHub Releases 里的 `Diehao-MCC-0.9.1-android-universal-release.apk`（叠号 Android 版）。它在叠号移动端账号中心的基础上增加底部「指挥」标签：
+
+- 先用桌面端「多端加密同步」→「开启共享」二维码，手机端「我的 → 多端加密同步 → 扫码直接同步」把账号和 Cookie 传过去；
+- 底部「指挥」→ 连接设置 → 填控制面地址和配对令牌；
+- 详细说明见 [docs/10-安卓版说明.md](docs/10-安卓版说明.md)。
 
 ### 4. 本地开发（控制面）
 
@@ -156,6 +164,7 @@ node --test tests/approval.e2e.test.js tests/cancel.e2e.test.js
 - [07 · 叠号代码集成说明](docs/07-叠号代码集成说明.md)
 - [08 · 独立仓库说明](docs/08-新仓库说明.md)
 - [09 · 每账号独立浏览器指纹说明](docs/09-指纹隔离说明.md)
+- [10 · 安卓版：叠号账号中心 + 指挥中心](docs/10-安卓版说明.md)
 
 ## 已知边界
 

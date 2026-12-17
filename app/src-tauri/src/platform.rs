@@ -777,6 +777,7 @@ fn windows_base_browser_args() -> &'static str {
    --webrtc-ip-handling-policy=disable_non_proxied_udp"
 }
 
+#[cfg(windows)]
 pub fn windows_proxy_browser_args(proxy: &url::Url) -> String {
   format!(
     "{} --proxy-server={}",
