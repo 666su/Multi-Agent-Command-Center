@@ -25,7 +25,7 @@
 | --- | --- |
 | Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.1-x64-setup.exe` |
 | Windows 便携版 | `release/MCC-Command-Center-0.9.1-x64-portable.exe` |
-| Android 叠号版（账号中心 + 指挥中心） | GitHub Releases：`Diehao-MCC-0.9.1-android-arm64-release.apk` |
+| Android 叠号版（账号中心 + 指挥中心，arm64） | GitHub Releases：`Diehao-MCC-0.9.1-android-arm64-release.apk` |
 | Android 指挥中心轻量版 | `release/MCC-Command-Center.apk` |
 
 首次使用在桌面端「指挥中心」标签页填写服务器地址和配对令牌；手机端连点屏幕右上角三次填写同样的地址和令牌。服务器地址与令牌由你在自己的 VPS 上生成，不随仓库发布。
