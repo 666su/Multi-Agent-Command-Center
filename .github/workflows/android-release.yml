@@ -1,0 +1,121 @@
+name: Build Signed Android Release APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  android-release:
+    name: Android release APK (signed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 36.0.0
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: app/src-tauri/mobile-sing-box/go.sum
+
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Initialize Android project
+        run: npm run tauri -- android init --ci --skip-targets-install
+
+      - name: Pin Android SDK levels
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("src-tauri/gen/android/app/build.gradle.kts")
+          txt = p.read_text(encoding="utf-8")
+          txt = re.sub(r"\bcompileSdk\s*=\s*\d+", "compileSdk = 36", txt)
+          txt = re.sub(r"\btargetSdk\s*=\s*\d+", "targetSdk = 36", txt)
+          p.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Allow cleartext control-plane URL and internet permission
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          if "android.permission.INTERNET" not in txt:
+              txt = txt.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
+          if "usesCleartextTraffic" not in txt:
+              txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          p.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Build Android sing-box bridge
+        run: |
+          mkdir -p src-tauri/gen/android/app/src/main/jniLibs
+          bash src-tauri/mobile-sing-box/build.sh android src-tauri/gen/android/app/src/main/jniLibs
+
+      - name: Build release APK
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --apk --ci; then
+              ok=1
+              break
+            fi
+            echo "Android release APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+
+      - name: Sign with the user's Android release key
+        run: |
+          umask 077
+          keystore="$GITHUB_WORKSPACE/.github/keystores/dsh-release.keystore"
+          : "${keystore:?Missing signing keystore}"
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -maxdepth 1 -name '*-unsigned.apk' | head -n 1)
+          : "${unsigned:?Missing unsigned APK}"
+          aligned="$RUNNER_TEMP/diehao-mcc-aligned.apk"
+          out="$RUNNER_TEMP/Diehao-MCC-0.9.1-android-release.apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias dsh \
+            --ks-pass pass:dshmobile --key-pass pass:dshmobile \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$out" "$aligned"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --min-sdk-version 23 --verbose "$out"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: diehao-mcc-android-release
+          path: ${{ runner.temp }}/Diehao-MCC-0.9.1-android-release.apk
+          if-no-files-found: error
