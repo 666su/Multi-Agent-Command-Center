@@ -2393,8 +2393,12 @@ let optimisticSwitching: AccountKey | null = null;
 let busy = false;
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
-type MobileTab = "messages" | "contacts" | "me";
+type MobileTab = "messages" | "contacts" | "me" | "command";
 let mobileTab: MobileTab = "messages";
+const MCC_MOBILE_URL_KEY = "mcc.commandCenter.url";
+const MCC_MOBILE_TOKEN_KEY = "mcc.commandCenter.token";
+const MCC_MOBILE_DEFAULT_URL = "http://YOUR_SERVER/";
+let mobileMccShowConfig = false;
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
@@ -11378,6 +11382,66 @@ function renderConflictsHtml(state: ManagerSnapshot): string {
     .join("");
 }
 
+function mobileMccGetUrl(): string {
+  try {
+    return (localStorage.getItem(MCC_MOBILE_URL_KEY) || MCC_MOBILE_DEFAULT_URL).trim() || MCC_MOBILE_DEFAULT_URL;
+  } catch {
+    return MCC_MOBILE_DEFAULT_URL;
+  }
+}
+
+function mobileMccGetToken(): string {
+  try {
+    return (localStorage.getItem(MCC_MOBILE_TOKEN_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function mobileMccBuildFrameUrl(): string {
+  const base = mobileMccGetUrl().replace(/\/+$/, "");
+  const token = mobileMccGetToken();
+  if (!token) return base;
+  return `${base}/?token=${encodeURIComponent(token)}`;
+}
+
+function renderMobileMccConfig(): string {
+  const url = escapeHtml(mobileMccGetUrl());
+  const token = escapeHtml(mobileMccGetToken());
+  return `
+    <div style="max-width:720px;margin:14px auto;padding:18px;background:#161a22;border:1px solid #2a3342;border-radius:14px;color:#e6edf5;font:14px/1.6 'Segoe UI','Microsoft YaHei',sans-serif;">
+      <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${tHtml("连接指挥中心")}</div>
+      <div style="color:#8b97a8;font-size:12px;margin-bottom:14px;">${tHtml("填入 VPS 控制面的地址和配对令牌。")}</div>
+      <label style="display:block;color:#8b97a8;font-size:12px;margin:10px 0 4px;">${tHtml("服务器地址")}</label>
+      <input id="mobile-mcc-url" value="${url}" placeholder="http://YOUR_SERVER/" style="width:100%;box-sizing:border-box;background:#0f141b;border:1px solid #2a3342;border-radius:8px;padding:9px 10px;color:#e6edf5;font:inherit;" />
+      <label style="display:block;color:#8b97a8;font-size:12px;margin:14px 0 4px;">${tHtml("配对令牌")}</label>
+      <input id="mobile-mcc-token" type="password" value="${token}" placeholder="MCC_TOKEN" style="width:100%;box-sizing:border-box;background:#0f141b;border:1px solid #2a3342;border-radius:8px;padding:9px 10px;color:#e6edf5;font:inherit;" />
+      <div style="display:flex;gap:8px;margin-top:18px;">
+        <button id="mobile-mcc-save" type="button" style="flex:1;padding:10px 14px;border:none;border-radius:8px;background:linear-gradient(135deg,#5b8cff,#7c5cff);color:#fff;font:inherit;font-weight:600;cursor:pointer;">${tHtml("保存并连接")}</button>
+        <button id="mobile-mcc-cancel" type="button" style="padding:10px 14px;border:1px solid #2a3342;border-radius:8px;background:#1c222c;color:#e6edf5;font:inherit;cursor:pointer;">${tHtml("取消")}</button>
+      </div>
+    </div>`;
+}
+
+function renderMobileCommandCenterTab(): string {
+  const hasToken = Boolean(mobileMccGetToken());
+  const showConfig = mobileMccShowConfig || !hasToken;
+  return `
+    <div class="mobile-im-header wx-mob-header">
+      <div class="mobile-im-title">${tHtml("指挥中心")}</div>
+      <div class="mobile-im-header-actions">
+        <button id="mobile-mcc-config-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("连接设置")}">${tHtml(showConfig && hasToken ? "返回" : "连接设置")}</button>
+      </div>
+    </div>
+    <div class="mobile-im-scroll" style="padding:8px 10px 12px;">
+      ${
+        showConfig
+          ? renderMobileMccConfig()
+          : `<iframe id="mobile-mcc-frame" src="${escapeHtml(mobileMccBuildFrameUrl())}" title="Multi-Agent Command Center" style="display:block;width:100%;height:calc(100vh - 132px);min-height:60vh;border:0;border-radius:12px;background:#0e1117;"></iframe>`
+      }
+    </div>`;
+}
+
 function renderMobileQuickMenu(state: ManagerSnapshot): string {
   if (!mobileQuickMenuOpen) return "";
   const enabledProviders = state.providers.filter((p) => p.enabled);
@@ -15297,7 +15361,9 @@ function render(): void {
           ? renderMobileMessagesTab(snapshot)
           : mobileTab === "me"
             ? renderMobileMeTab(snapshot)
-            : renderMobileContactsTab(snapshot);
+            : mobileTab === "command"
+              ? renderMobileCommandCenterTab()
+              : renderMobileContactsTab(snapshot);
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell wx-mobile">
           <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
@@ -15318,6 +15384,10 @@ function render(): void {
             <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "command" ? "active" : ""}" data-mobile-tab="command" type="button">
+              <span class="mobile-nav-icon">${ICON_DASHBOARD}</span>
+              <span class="mobile-nav-label">${tHtml("指挥")}</span>
             </button>
           </nav>
           ${renderDesktopNoticeToast(snapshot)}
@@ -16236,6 +16306,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       mobileGroupListOpen = true;
       render();
     });
+  });
+
+  document.querySelector("#mobile-mcc-config-btn")?.addEventListener("click", () => {
+    mobileMccShowConfig = !mobileMccShowConfig;
+    render();
+  });
+
+  document.querySelector("#mobile-mcc-save")?.addEventListener("click", () => {
+    const url = (document.querySelector<HTMLInputElement>("#mobile-mcc-url")?.value || "").trim() || MCC_MOBILE_DEFAULT_URL;
+    const token = (document.querySelector<HTMLInputElement>("#mobile-mcc-token")?.value || "").trim();
+    try {
+      localStorage.setItem(MCC_MOBILE_URL_KEY, url);
+      localStorage.setItem(MCC_MOBILE_TOKEN_KEY, token);
+    } catch {
+      /* ignore */
+    }
+    mobileMccShowConfig = false;
+    render();
+  });
+
+  document.querySelector("#mobile-mcc-cancel")?.addEventListener("click", () => {
+    mobileMccShowConfig = false;
+    render();
   });
 
   document.querySelectorAll<HTMLElement>("[data-toggle-qq-group]").forEach((head) => {
