@@ -1,0 +1,23 @@
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: huoshan
+    model: deepseek-v4-1-flash-261214
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      huoshan:
+        apiKeyEnv: HUOSHAN_API_KEY
+        api: openai-completions
+        baseURL: https://ark.cn-beijing.volces.com/api/v3
+        models:
+          - id: deepseek-v4-1-flash-261214
+            name: deepseek-v4-1-flash-1214
+            contextWindow: 1048576
+            maxTokens: 393216
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              high: high

@@ -2,7 +2,7 @@
 
 多 AI 账号与本地 Agent 的统一指挥平台。
 
-- **桌面端**：Windows 应用，账号中心基于 [叠号](https://github.com/ldjx7/multi-agent-account-manager) 的代码（独立仓库，不跟踪上游），支持多平台账号、独立代理/时区/Cookie/登录态、原生网页容器；新增「指挥中心」标签页嵌入 VPS 控制面。
+- **桌面端**：Windows 应用，账号中心基于 [叠号](https://github.com/ldjx7/multi-agent-account-manager) 的代码（独立仓库，不跟踪上游），支持多平台账号、独立代理/时区/Cookie/登录态、**每账号独立浏览器指纹**、原生网页容器；新增「指挥中心」标签页嵌入 VPS 控制面。
 - **服务端**：Node.js + SQLite 控制面，24 小时运行，通过 DSH ACP 真实执行任务，支持审批、取消、产物与审计。
 - **手机端**：Android WebView 客户端，与桌面端连接同一台 VPS，任务/审批/产物互通。
 
@@ -12,7 +12,7 @@
 
 ## 功能
 
-- **账号中心**：左侧平台入口（Muse / Hark / Cue / 小豆 / Dot / 自定义站点等），中间账号/会话列表；连续添加多个账号，每个账号独立代理、时区、Cookie/登录态；点击账号进入对应 AI 的原生网页界面。
+- **账号中心**：左侧平台入口（Muse / Hark / Cue / 小豆 / Dot / 自定义站点等），中间账号/会话列表；连续添加多个账号，每个账号独立代理、时区、Cookie/登录态；点击账号进入对应 AI 的原生网页界面。0.9.1 起每个账号还会自动获得独立的 CPU/内存/屏幕/WebGL/Canvas 指纹。
 - **指挥中心**：任务提交、DSH 真实执行、实时日志、审批、取消、重试、产物下载、Agent 状态、会话历史。
 - **DSH ACP**：通过官方 Agent Client Protocol（stdio JSON-RPC）驱动 DSH；每个任务独立进程、会话、工作区；会话可持久化恢复。
 - **凭证保险库**：Windows DPAPI / Linux AES-256-GCM，SQLite 只存密文，接口不回显；日志、事件、审计统一脱敏。
@@ -23,8 +23,8 @@
 
 | 客户端 | 文件 |
 | --- | --- |
-| Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.0-x64-setup.exe` |
-| Windows 便携版 | `release/MCC-Command-Center-0.9.0-x64-portable.exe` |
+| Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.1-x64-setup.exe` |
+| Windows 便携版 | `release/MCC-Command-Center-0.9.1-x64-portable.exe` |
 | Android 客户端 | `release/MCC-Command-Center.apk` |
 
 首次使用在桌面端「指挥中心」标签页填写服务器地址和配对令牌；手机端连点屏幕右上角三次填写同样的地址和令牌。服务器地址与令牌由你在自己的 VPS 上生成，不随仓库发布。
@@ -64,7 +64,7 @@ sudo bash deploy/install-vps.sh
 
 ### 2. 桌面端
 
-安装 `release/MCC-Command-Center-0.9.0-x64-setup.exe`。账号中心沿用叠号操作方式：左侧平台、中间账号、`+` 添加账号（独立代理/时区/Cookie，创建并打开）。顶部「指挥中心」标签页首次打开时填 VPS 地址与配对令牌。
+安装 `release/MCC-Command-Center-0.9.1-x64-setup.exe`。账号中心沿用叠号操作方式：左侧平台、中间账号、`+` 添加账号（独立代理/时区/Cookie，创建并打开）。0.9.1 起每个账号自动使用不同的浏览器指纹。顶部「指挥中心」标签页首次打开时填 VPS 地址与配对令牌。
 
 ### 3. 手机端
 
@@ -155,6 +155,7 @@ node --test tests/approval.e2e.test.js tests/cancel.e2e.test.js
 - [06 · VPS 部署与互通方案](docs/06-VPS部署与互通方案.md)
 - [07 · 叠号代码集成说明](docs/07-叠号代码集成说明.md)
 - [08 · 独立仓库说明](docs/08-新仓库说明.md)
+- [09 · 每账号独立浏览器指纹说明](docs/09-指纹隔离说明.md)
 
 ## 已知边界
 

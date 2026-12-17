@@ -60,8 +60,8 @@ Android APK (WebView) ─────────┘                         │
 | `deploy/mcc.service` | systemd 单元（用户 `mcc`、`Restart=always`） |
 | `deploy/nginx-mcc.conf` | 反向代理，SSE 不缓冲 |
 | `deploy/README.md` | 操作步骤、HTTPS、运维、边界 |
-| `release/MCC-Command-Center-0.9.0-x64-setup.exe` | 桌面端安装包（账号中心 + 「指挥中心」标签页） |
-| `release/MCC-Command-Center-0.9.0-x64-portable.exe` | 桌面端直接运行版 |
+| `release/MCC-Command-Center-0.9.1-x64-setup.exe` | 桌面端安装包（账号中心 + 指挥中心标签页 + 每账号独立指纹） |
+| `release/MCC-Command-Center-0.9.1-x64-portable.exe` | 桌面端直接运行版 |
 | `release/MCC-Command-Center.apk` | Android 客户端（包名 `com.mcc.commandcenter`） |
 
 ### 桌面端

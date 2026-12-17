@@ -1521,6 +1521,11 @@ impl SessionManager {
     load_gen: Arc<AtomicU64>,
     desktop_bridge_js: &str,
   ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
+    let fingerprint_js = platform::build_fingerprint_init_js(&format!(
+      "{}:{}",
+      key.provider_id.as_str(),
+      key.uuid
+    ));
     let alive_nav = Arc::clone(&alive_flag);
     let mgr_for_nav = Arc::clone(self);
     let app_for_nav = app.clone();
@@ -1650,6 +1655,8 @@ impl SessionManager {
     }
 
     let timezone_js = timezone.map(platform::build_timezone_override_init_js);
+    let popup_fingerprint_js = fingerprint_js.clone();
+    builder = builder.initialization_script(&fingerprint_js);
     #[cfg(not(windows))]
     if let Some(ref tz_script) = timezone_js {
       builder = builder.initialization_script(tz_script);
@@ -1825,6 +1832,7 @@ impl SessionManager {
         "__MAAM_AUTO_APPROVE_WATCHER__",
         WEBVIEW_AUTO_APPROVE_WATCHER_JS,
       ));
+      let popup_builder = popup_builder.initialization_script(&popup_fingerprint_js);
       let popup_builder = if let Some(ref tz_script) = popup_tz_js {
         popup_builder.initialization_script(tz_script)
       } else {

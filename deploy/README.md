@@ -114,3 +114,26 @@ sudo tar -czf /root/mcc-backup-$(date +%F).tar.gz /var/lib/mcc /etc/mcc/mcc.env
 - 2 GB 内存下不要同时跑多个任务；控制面默认并发 1。
 - 桌面端是 Tauri 应用（基于叠号代码）；如果只连 VPS，账号原生网页的登录态仍保存在本机 WebView2 配置中，不上传服务器。
 - 手机端只共享控制面（任务/审批/产物），不共享桌面端的账号 Cookie。
+
+## 7. 可选：火山方舟（Ark）provider
+
+仓库默认使用 `deepseek-official`。如果使用火山方舟的 `ark-` Key：
+
+```bash
+# 安装脚本首次启动后，DSH 的 acp profile 已生成
+sudo cp deploy/acp-huoshan.patch.yml /home/mcc/.dsh/profiles/acp/cordis.patch.yml
+sudo chown mcc:mcc /home/mcc/.dsh/profiles/acp/cordis.patch.yml
+# 在 /etc/mcc/mcc.env 里设置
+#   HUOSHAN_API_KEY=...
+#   MCC_DEFAULT_PROVIDER=huoshan
+#   MCC_DEFAULT_MODEL=deepseek-v4-1-flash-261214
+sudo systemctl restart mcc
+```
+
+然后在页面「设置」中把 Provider / Model 也改为 `huoshan / deepseek-v4-1-flash-261214`，或调用：
+
+```bash
+curl -X PUT http://127.0.0.1:47321/api/settings \
+  -H "Authorization: Bearer <MCC_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"dshProvider":"huoshan","dshModel":"deepseek-v4-1-flash-261214"}'
+```

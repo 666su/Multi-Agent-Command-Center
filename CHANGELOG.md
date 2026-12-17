@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1 — 2026-12-17
+
+- 桌面端：每个账号自动获得独立浏览器指纹（`hardwareConcurrency`、`deviceMemory`、屏幕分辨率、WebGL vendor/renderer、Canvas 噪声），同一账号重启后保持不变。
+- 桌面端：Windows WebView2 增加 WebRTC IP 防泄漏参数。
+- 弹窗 / 小豆 SSO 窗口沿用账号指纹。
+- 文档：新增《09-指纹隔离说明》。
+
 ## 0.9.0 — 2026-12-17
 
 - 桌面端：基于叠号代码，账号中心保留平台入口、账号列表、独立代理/时区/Cookie/登录态与原生网页界面。

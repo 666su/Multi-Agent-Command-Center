@@ -361,6 +361,181 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
   )
 }
 
+fn fingerprint_seed_hash(seed: &str) -> u64 {
+  let mut h: u64 = 0xcbf29ce484222325;
+  for b in seed.as_bytes() {
+    h ^= *b as u64;
+    h = h.wrapping_mul(0x100000001b3);
+  }
+  h
+}
+
+/// Per-account browser fingerprint overrides. The seed is derived from the
+/// account id, so every account gets a stable, distinct profile while the
+/// same account keeps the same values across restarts. This complements the
+/// existing per-account WebView2 profile, proxy and timezone isolation.
+#[cfg_attr(all(not(desktop), not(mobile)), allow(dead_code))]
+pub fn build_fingerprint_init_js(seed: &str) -> String {
+  let h = fingerprint_seed_hash(seed);
+  const SCREENS: &[(u32, u32, u32)] = &[
+    (1920, 1080, 1040),
+    (1536, 864, 824),
+    (1440, 900, 860),
+    (2560, 1440, 1400),
+    (1366, 768, 728),
+    (1680, 1050, 1010),
+  ];
+  let s = SCREENS[(h as usize) % SCREENS.len()];
+  let hw = [4u32, 6, 8, 12, 16][((h >> 8) as usize) % 5];
+  let mem = [4u32, 8, 16][((h >> 16) as usize) % 3];
+  const GPUS: &[(&str, &str)] = &[
+    (
+      "Google Inc. (Intel)",
+      "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (NVIDIA)",
+      "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (AMD)",
+      "ANGLE (AMD, AMD Radeon(TM) RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (Intel)",
+      "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+  ];
+  let gpu = GPUS[((h >> 24) as usize) % GPUS.len()];
+  let canvas_seed = ((h & 0x7fffffff) as u32).max(1);
+  let gpu_vendor = serde_json::to_string(gpu.0).unwrap_or_else(|_| "\"Google Inc. (Intel)\"".to_string());
+  let gpu_renderer = serde_json::to_string(gpu.1).unwrap_or_else(|_| {
+    "\"ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)\"".to_string()
+  });
+  let js = r##"(() => {
+  const SW = __SW__, SH = __SH__, AH = __AH__;
+  const HW = __HW__, MEM = __MEM__;
+  const GPU_VENDOR = __GPU_VENDOR__, GPU_RENDERER = __GPU_RENDERER__;
+  const CANVAS_SEED = __CANVAS_SEED__ >>> 0;
+  const defineGetter = (obj, prop, getter) => {
+    try {
+      Object.defineProperty(obj, prop, { get: getter, configurable: true });
+    } catch (_) {}
+  };
+  try { defineGetter(Navigator.prototype, 'hardwareConcurrency', () => HW); } catch (_) {}
+  try { defineGetter(Navigator.prototype, 'deviceMemory', () => MEM); } catch (_) {}
+  try {
+    defineGetter(Screen.prototype, 'width', () => SW);
+    defineGetter(Screen.prototype, 'height', () => SH);
+    defineGetter(Screen.prototype, 'availWidth', () => SW);
+    defineGetter(Screen.prototype, 'availHeight', () => AH);
+    defineGetter(Screen.prototype, 'colorDepth', () => 24);
+    defineGetter(Screen.prototype, 'pixelDepth', () => 24);
+  } catch (_) {}
+
+  const patchGL = (proto) => {
+    if (!proto || typeof proto.getParameter !== 'function') return;
+    const native = proto.getParameter;
+    const wrapped = function(param) {
+      if (param === 37445) return GPU_VENDOR;
+      if (param === 37446) return GPU_RENDERER;
+      if (param === 7936) return 'WebKit';
+      if (param === 7937) return 'WebKit WebGL';
+      return native.apply(this, arguments);
+    };
+    try { wrapped.toString = native.toString.bind(native); } catch (_) {}
+    try {
+      Object.defineProperty(proto, 'getParameter', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  };
+  try { patchGL(window.WebGLRenderingContext && WebGLRenderingContext.prototype); } catch (_) {}
+  try { patchGL(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype); } catch (_) {}
+
+  const nativeGetImageData = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype.getImageData;
+  const nativeToDataURL = window.HTMLCanvasElement && HTMLCanvasElement.prototype.toDataURL;
+  const nativeToBlob = window.HTMLCanvasElement && HTMLCanvasElement.prototype.toBlob;
+  const noiseInto = (d) => {
+    try {
+      if (!d || !d.data || !d.width || !d.height) return;
+      const pixels = d.width * d.height;
+      if (pixels < 16 || d.data.length < 16) return;
+      const n = Math.min(6, pixels);
+      for (let i = 0; i < n; i++) {
+        const idx = (((CANVAS_SEED + i * 2654435761) >>> 0) % pixels) * 4;
+        d.data[idx] = (d.data[idx] + 1) & 255;
+      }
+    } catch (_) {}
+  };
+  const noisyCanvas = (source) => {
+    try {
+      if (!source || !source.width || !source.height) return null;
+      if (source.width > 512 || source.height > 512) return null;
+      if (typeof nativeGetImageData !== 'function') return null;
+      const c = document.createElement('canvas');
+      c.width = source.width;
+      c.height = source.height;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(source, 0, 0);
+      const d = nativeGetImageData.call(ctx, 0, 0, c.width, c.height);
+      noiseInto(d);
+      ctx.putImageData(d, 0, 0);
+      return c;
+    } catch (_) {
+      return null;
+    }
+  };
+  if (typeof nativeToDataURL === 'function') {
+    try {
+      const wrapped = function() {
+        const c = noisyCanvas(this);
+        return nativeToDataURL.apply(c || this, arguments);
+      };
+      try { wrapped.toString = nativeToDataURL.toString.bind(nativeToDataURL); } catch (_) {}
+      Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  }
+  if (typeof nativeToBlob === 'function') {
+    try {
+      const wrapped = function(callback, type, quality) {
+        const c = noisyCanvas(this);
+        return nativeToBlob.call(c || this, callback, type, quality);
+      };
+      try { wrapped.toString = nativeToBlob.toString.bind(nativeToBlob); } catch (_) {}
+      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  }
+  if (typeof nativeGetImageData === 'function') {
+    try {
+      const wrapped = function() {
+        const d = nativeGetImageData.apply(this, arguments);
+        noiseInto(d);
+        return d;
+      };
+      try { wrapped.toString = nativeGetImageData.toString.bind(nativeGetImageData); } catch (_) {}
+      Object.defineProperty(CanvasRenderingContext2D.prototype, 'getImageData', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  }
+})();"##;
+  js
+    .replace("__SW__", &s.0.to_string())
+    .replace("__SH__", &s.1.to_string())
+    .replace("__AH__", &s.2.to_string())
+    .replace("__HW__", &hw.to_string())
+    .replace("__MEM__", &mem.to_string())
+    .replace("__GPU_VENDOR__", &gpu_vendor)
+    .replace("__GPU_RENDERER__", &gpu_renderer)
+    .replace("__CANVAS_SEED__", &canvas_seed.to_string())
+}
+
 pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
   let raw = raw.trim();
   if raw.is_empty() {
@@ -596,10 +771,16 @@ pub fn format_account_proxy(proxy: &url::Url) -> String {
 }
 
 #[cfg(windows)]
+fn windows_base_browser_args() -> &'static str {
+  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+   --autoplay-policy=no-user-gesture-required \
+   --webrtc-ip-handling-policy=disable_non_proxied_udp"
+}
+
 pub fn windows_proxy_browser_args(proxy: &url::Url) -> String {
   format!(
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-     --autoplay-policy=no-user-gesture-required --proxy-server={}",
+    "{} --proxy-server={}",
+    windows_base_browser_args(),
     format_account_proxy(proxy)
   )
 }
@@ -611,7 +792,7 @@ pub fn with_windows_account_proxy(
   app_id: &str,
 ) -> Result<tauri::webview::WebviewBuilder<tauri::Wry>, String> {
   let Some(proxy) = proxy else {
-    return Ok(builder);
+    return Ok(builder.additional_browser_args(windows_base_browser_args()));
   };
   check_windows_proxy_overrides(app_id)?;
   let effective = crate::proxy_bridge::resolve_local_http_proxy(proxy)?;

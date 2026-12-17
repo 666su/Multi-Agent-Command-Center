@@ -2148,6 +2148,11 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid: uuid.clone(),
     };
+    let fingerprint_js = platform::build_fingerprint_init_js(&format!(
+      "{}:{}",
+      key.provider_id.as_str(),
+      key.uuid
+    ));
     let sso_url =
       Url::parse("https://accounts.doubao.com/").map_err(|_| "小豆认证地址无效".to_string())?;
     let spec = resolve_provider(&key.provider_id)
@@ -2200,6 +2205,7 @@ impl SessionManager {
       if let Some(ref tz) = timezone {
         builder = builder.initialization_script(platform::build_timezone_override_init_js(tz));
       }
+      builder = builder.initialization_script(&fingerprint_js);
 
       #[cfg(target_os = "macos")]
       {
