@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.9.0 — 2026-12-17
+
+- 桌面端：基于叠号代码，账号中心保留平台入口、账号列表、独立代理/时区/Cookie/登录态与原生网页界面。
+- 桌面端：新增「指挥中心」标签页，以 iframe 嵌入控制面。
+- 控制面：任务中心、DSH ACP 真实执行、实时日志、审批、取消、重试、产物、会话历史。
+- 手机端：Android WebView 客户端，与桌面端连接同一控制面。
+- 部署：`deploy/install-vps.sh` 一键安装 Node 24、DSH、nginx、systemd、swap。
+- 发布：Windows 安装包、便携版与 Android APK。
+
+## 0.2.0 — 2026-12-17
+
+- 独立控制面与 Electron 轻量客户端。
+- 账号管理、Agent 注册、凭证保险库（DPAPI）、审批与审计。
+- 浏览器独立配置启动、Token Cookie、审计脱敏。
+
+## 0.1.0 — 2026-12-17
+
+- Phase 0 审计与 Phase 1/2 MVP：SQLite、DSH ACP 连接器、任务状态机、产物快照。

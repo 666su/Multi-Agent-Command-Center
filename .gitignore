@@ -1,0 +1,22 @@
+# runtime data
+data/
+workspace/tasks/
+*.log
+*.tmp
+
+# reference clone and probes output
+reference/
+
+# dependencies
+node_modules/
+
+# build outputs
+dist-desktop/
+mobile/android/build/
+mobile/android/out/
+mobile/android/toolchain/
+*.idsig
+*.keystore
+
+# local test/build scratch
+electron-*.txt

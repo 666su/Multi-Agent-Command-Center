@@ -1,0 +1,58 @@
+{
+  "name": "multi-agent-command-center",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "author": "MCC",
+  "description": "Local-first control plane for multi-platform AI accounts and local agents (DSH first), with a Windows desktop shell and Android companion app.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "desktop": "electron .",
+    "build:desktop": "electron-builder --win --x64",
+    "test": "node --test tests/unit.test.js tests/api.test.js",
+    "test:dsh": "node --test tests/dsh.e2e.test.js",
+    "test:all": "node --test tests/unit.test.js tests/api.test.js tests/dsh.e2e.test.js tests/approval.e2e.test.js tests/cancel.e2e.test.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.mcc.commandcenter",
+    "productName": "MCC Command Center",
+    "directories": {
+      "output": "dist-desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "desktop/**/*",
+      "src/**/*",
+      "public/**/*",
+      "scripts/dpapi.ps1",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        { "target": "portable", "arch": ["x64"] },
+        { "target": "nsis", "arch": ["x64"] }
+      ]
+    },
+    "portable": {
+      "artifactName": "MCC-Command-Center-${version}-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "MCC-Command-Center-${version}-setup.exe"
+    }
+  }
+}

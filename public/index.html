@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Multi-Agent Command Center</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <div>
+        <strong>Multi-Agent Command Center</strong>
+        <small>多账号 · 本地 Agent · 统一指挥</small>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="workbench" class="active">工作台</button>
+      <button data-tab="accounts">账号管理</button>
+      <button data-tab="agents">Agent 管理</button>
+      <button data-tab="history">会话与历史</button>
+      <button data-tab="artifacts">文件与产物</button>
+      <button data-tab="settings">设置</button>
+    </nav>
+    <div class="conn" id="conn"><span class="dot"></span><span id="conn-text">本地</span></div>
+  </header>
+
+  <main>
+    <!-- 工作台 -->
+    <section class="tab active" id="tab-workbench">
+      <aside class="col left">
+        <h3>Agent</h3>
+        <div id="wb-agents" class="list"></div>
+        <h3>任务统计</h3>
+        <div id="wb-stats" class="stats"></div>
+      </aside>
+      <section class="col mid">
+        <div class="col-head">
+          <h3>任务</h3>
+          <button class="ghost" id="btn-refresh-tasks">刷新</button>
+        </div>
+        <div id="task-list" class="list"></div>
+      </section>
+      <section class="col main">
+        <form id="task-form" class="panel">
+          <h3>新建任务</h3>
+          <div class="row">
+            <input id="task-title" placeholder="标题（可选）" />
+            <select id="task-agent"></select>
+          </div>
+          <textarea id="task-prompt" rows="4" placeholder="描述任务，例如：在 workspace 里创建一个 Python 文件并运行 unittest 测试…" required></textarea>
+          <div class="row">
+            <input id="task-workspace" placeholder="工作区（可选；必须在允许根目录内）" />
+            <select id="task-approval">
+              <option value="ask">审批：询问（默认，安全）</option>
+              <option value="auto">审批：自动允许（谨慎）</option>
+            </select>
+          </div>
+          <div class="row">
+            <input id="task-provider" placeholder="Provider（默认 deepseek-account）" />
+            <input id="task-model" placeholder="Model（默认 deepseek-flash）" />
+          </div>
+          <div class="row end">
+            <span class="hint" id="task-hint">任务在独立工作区中由 DSH 真实执行</span>
+            <button type="submit" class="primary">提交任务</button>
+          </div>
+        </form>
+
+        <div id="task-detail" class="panel detail hidden">
+          <div class="detail-head">
+            <div>
+              <h3 id="td-title"></h3>
+              <div class="meta" id="td-meta"></div>
+            </div>
+            <div class="actions">
+              <span id="td-status" class="badge"></span>
+              <button id="btn-cancel" class="danger hidden">取消</button>
+              <button id="btn-retry" class="ghost hidden">重试</button>
+            </div>
+          </div>
+          <div id="td-approvals"></div>
+          <div id="td-timeline" class="timeline"></div>
+          <div id="td-result" class="result hidden"></div>
+          <div id="td-artifacts" class="artifacts"></div>
+        </div>
+        <div id="task-empty" class="empty">选择左侧任务，或提交一个新任务。</div>
+      </section>
+    </section>
+
+    <!-- 账号管理 -->
+    <section class="tab" id="tab-accounts">
+      <aside class="col left">
+        <h3>平台</h3>
+        <div id="platform-list" class="list"></div>
+      </aside>
+      <section class="col mid">
+        <div class="col-head">
+          <h3>账号</h3>
+          <button class="ghost" id="btn-new-account">+ 新建</button>
+        </div>
+        <div class="row">
+          <input id="account-search" placeholder="搜索名称 / 备注 / 分组 / 标签" />
+        </div>
+        <div id="account-list" class="list"></div>
+      </section>
+      <section class="col main">
+        <form id="account-form" class="panel">
+          <h3 id="account-form-title">账号配置</h3>
+          <div class="row">
+            <select id="acc-platform"></select>
+            <input id="acc-name" placeholder="名称（如 Muse-01）" />
+          </div>
+          <div class="row">
+            <select id="acc-auth"></select>
+            <input id="acc-groups" placeholder="分组（逗号分隔）" />
+          </div>
+          <div class="row">
+            <input id="acc-tags" placeholder="标签（逗号分隔）" />
+            <input id="acc-timezone" placeholder="时区（如 Asia/Shanghai）" />
+          </div>
+          <input id="acc-notes" placeholder="备注" />
+          <div class="row">
+            <input id="acc-proxy" placeholder="代理（可选，http/socks5）" />
+            <input id="acc-profile" placeholder="独立浏览器配置目录 / 会话目录" />
+          </div>
+          <div class="row end">
+            <span class="hint" id="acc-hint">凭证仅加密保存，不在界面回显</span>
+            <button type="submit" class="primary">保存</button>
+            <button type="button" class="ghost" id="btn-acc-health">健康检查</button>
+            <button type="button" class="ghost" id="btn-acc-open">打开独立浏览器</button>
+            <button type="button" class="ghost" id="btn-acc-enable">启用/停用</button>
+            <button type="button" class="danger" id="btn-acc-delete">删除</button>
+          </div>
+        </form>
+        <div class="panel">
+          <h3>凭证（Windows DPAPI）</h3>
+          <div id="secret-list" class="list"></div>
+          <div class="row">
+            <input id="secret-name" placeholder="凭证名称（如 api_key）" />
+            <input id="secret-value" type="password" placeholder="凭证值（写入后不可见）" />
+            <button type="button" class="primary" id="btn-secret-add">保存凭证</button>
+          </div>
+          <p class="hint">密文存储于本机 SQLite；仅当前 Windows 用户可解密；日志与事件统一脱敏。</p>
+        </div>
+      </section>
+    </section>
+
+    <!-- Agent 管理 -->
+    <section class="tab two" id="tab-agents">
+      <section class="col">
+        <div class="col-head">
+          <h3>Agent 注册中心</h3>
+          <button class="ghost" id="btn-refresh-agents">刷新</button>
+        </div>
+        <div id="agent-list" class="list"></div>
+      </section>
+      <section class="col">
+        <form id="agent-form" class="panel">
+          <h3 id="agent-form-title">Agent 配置</h3>
+          <input id="agent-name" placeholder="显示名称" />
+          <div class="row">
+            <input id="agent-concurrency" type="number" min="1" placeholder="并发上限" />
+            <input id="agent-dsh-path" placeholder="DSH CLI 路径" />
+          </div>
+          <div class="row">
+            <input id="agent-provider" placeholder="Provider（默认 deepseek-account）" />
+            <input id="agent-model" placeholder="Model（默认 deepseek-flash）" />
+          </div>
+          <div class="row end">
+            <button type="submit" class="primary">保存</button>
+            <button type="button" class="ghost" id="btn-agent-health">探测（ACP initialize）</button>
+          </div>
+          <p class="hint" id="agent-hint"></p>
+        </form>
+      </section>
+    </section>
+
+    <!-- 历史 -->
+    <section class="tab two" id="tab-history">
+      <section class="col">
+        <div class="col-head"><h3>任务历史</h3><button class="ghost" id="btn-refresh-history">刷新</button></div>
+        <div id="history-list" class="list"></div>
+      </section>
+      <section class="col">
+        <div class="col-head">
+          <h3>DSH 持久会话</h3>
+          <button class="ghost" id="btn-dsh-sessions">读取 session/list</button>
+        </div>
+        <div id="dsh-sessions" class="list"><p class="hint">点击按钮读取本机 DSH 可恢复会话（不会连接或终止你正在使用的 GUI 会话）。</p></div>
+      </section>
+    </section>
+
+    <!-- 产物 -->
+    <section class="tab one" id="tab-artifacts">
+      <section class="col">
+        <div class="col-head"><h3>文件与产物</h3><button class="ghost" id="btn-refresh-artifacts">刷新</button></div>
+        <div id="artifact-list" class="list"></div>
+      </section>
+    </section>
+
+    <!-- 设置 -->
+    <section class="tab two" id="tab-settings">
+      <section class="col">
+        <form id="settings-form" class="panel">
+          <h3>本地设置</h3>
+          <label>允许的工作区根目录（每行一个）</label>
+          <textarea id="set-roots" rows="5"></textarea>
+          <label>DSH CLI 路径</label>
+          <input id="set-dsh-path" />
+          <div class="row">
+            <input id="set-provider" placeholder="默认 Provider" />
+            <input id="set-model" placeholder="默认 Model" />
+          </div>
+          <label>任务超时（毫秒）</label>
+          <input id="set-timeout" type="number" min="1000" />
+          <div class="row end">
+            <span class="hint">默认仅监听 127.0.0.1；不要直接暴露到公网</span>
+            <button type="submit" class="primary">保存设置</button>
+          </div>
+        </form>
+        <div class="panel">
+          <h3>审计日志</h3>
+          <div id="audit-list" class="list"></div>
+        </div>
+      </section>
+      <section class="col">
+        <div class="panel hidden" id="desktop-panel">
+          <h3>手机互通（局域网）</h3>
+          <p class="hint">开启后桌面端监听局域网地址，手机 App 用下方地址 + 配对令牌连接。仅同一 Wi-Fi/局域网可用，请勿在公共网络开启。</p>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" id="lan-toggle" style="width:auto" /> 允许手机 / 局域网访问
+          </label>
+          <div id="pairing-info"></div>
+        </div>
+        <div class="panel">
+          <h3>能力与边界</h3>
+          <ul class="facts">
+            <li><b>DSH</b>：ACP stdio；支持新建/恢复/关闭会话、流式事件、取消、权限审批、模型选择。<b>不支持 pause</b>。</li>
+            <li><b>叠号（Muse/Hark/Cue）</b>：本版未集成；Phase 3 通过受控本地接口接入。非官方协议存在条款与稳定性风险。</li>
+            <li><b>模型 API</b>：GPT/Gemini/DeepSeek/Meta 需各自官方 API Key；会员订阅不等于 API 额度。</li>
+            <li><b>凭证</b>：DPAPI CurrentUser；换 Windows 用户/换机不可解密。</li>
+            <li><b>工作区</b>：任务工作区必须位于允许根目录；DSH 以 workspace-write 沙箱运行。</li>
+            <li><b>取消</b>：发送 session/cancel 并关闭会话；取消是通知，以运行时返回为准。</li>
+          </ul>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

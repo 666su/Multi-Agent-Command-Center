@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>连接服务器</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 22px; background: #0e1117; color: #e6edf5; font: 14px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; }
+    h2 { margin: 0 0 6px; font-size: 18px; }
+    p { color: #8b97a8; font-size: 12px; margin: 0 0 16px; }
+    label { display: block; color: #8b97a8; font-size: 12px; margin: 12px 0 4px; }
+    input { width: 100%; box-sizing: border-box; background: #0f141b; border: 1px solid #2a3342; border-radius: 8px; padding: 9px 10px; color: #e6edf5; font: inherit; }
+    input:focus { border-color: #5b8cff; outline: none; }
+    .row { display: flex; gap: 8px; margin-top: 18px; }
+    button { flex: 1; padding: 9px 12px; border-radius: 8px; border: 1px solid #2a3342; background: #1c222c; color: #e6edf5; font: inherit; cursor: pointer; }
+    button.primary { background: linear-gradient(135deg, #5b8cff, #7c5cff); border: none; color: #fff; font-weight: 600; }
+    #status { margin-top: 14px; font-size: 12px; min-height: 18px; color: #8b97a8; }
+    #status.err { color: #ff9a93; }
+    .current { background: #161a22; border: 1px solid #2a3342; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #8b97a8; }
+  </style>
+</head>
+<body>
+  <h2>Multi-Agent Command Center</h2>
+  <p>桌面端可以连接部署在 VPS 上的控制中心（24 小时在线），也可以切回本机模式。</p>
+  <div class="current" id="current">读取当前配置…</div>
+  <label for="url">服务器地址</label>
+  <input id="url" placeholder="http://YOUR_SERVER/ 或 https://your-domain/" />
+  <label for="token">配对令牌</label>
+  <input id="token" type="password" placeholder="服务器部署时生成的 MCC_TOKEN" />
+  <div class="row">
+    <button id="btn-remote" class="primary">连接远程服务器</button>
+    <button id="btn-local">使用本机模式</button>
+  </div>
+  <div id="status"></div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const status = (text, isError) => { $('status').textContent = text; $('status').className = isError ? 'err' : ''; };
+    async function init() {
+      try {
+        const mode = await window.mccDesktop.getMode();
+        $('current').textContent = mode.mode === 'remote'
+          ? `当前：远程服务器 ${mode.remoteUrl}${mode.hasRemoteToken ? '（已配置令牌）' : ''}`
+          : '当前：本机模式';
+        if (mode.mode === 'remote' && mode.remoteUrl) $('url').value = mode.remoteUrl;
+      } catch (err) { status(String(err.message || err), true); }
+    }
+    $('btn-remote').addEventListener('click', async () => {
+      status('正在连接…');
+      try {
+        await window.mccDesktop.connectRemote($('url').value.trim(), $('token').value);
+        status('已切换，主窗口正在加载远程服务器…');
+      } catch (err) { status(String(err.message || err), true); }
+    });
+    $('btn-local').addEventListener('click', async () => {
+      status('正在切换到本机模式…');
+      try {
+        await window.mccDesktop.connectLocal();
+        status('已切换，主窗口正在加载本机服务…');
+      } catch (err) { status(String(err.message || err), true); }
+    });
+    init();
+  </script>
+</body>
+</html>
