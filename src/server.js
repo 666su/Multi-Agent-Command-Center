@@ -431,7 +431,7 @@ if (isMain) {
   const url = `http://${info.host === '0.0.0.0' || info.host === '::' ? '127.0.0.1' : info.host}:${info.port}`;
   console.log('Multi-Agent Command Center');
   console.log(`  URL:  ${url}`);
-  if (app.config.token) console.log(`  Token: ${app.config.token}`);
+  if (app.config.token) console.log('  Token: (configured; see /etc/mcc/mcc.env)');
   if (!isLoopback(host)) {
     console.warn('  WARNING: listening on a non-loopback address. Keep it behind a private network/tunnel and use the token.');
   }

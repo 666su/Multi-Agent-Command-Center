@@ -46,7 +46,8 @@ sudo bash deploy/install-vps.sh
 - 生成 `/etc/mcc/mcc.env`（含随机 `MCC_TOKEN`）；
 - 安装 systemd 服务 `mcc.service`（开机自启、崩溃自动重启）；
 - 配置 nginx 反向代理到 `127.0.0.1:47321`（SSE 不缓冲）；
-- 必要时添加 2 GB swap。
+- 必要时添加 2 GB swap；
+- 兼容 npm 11 的 `allow-scripts` 策略，并把 `/opt/node-*/bin/dsh` 链接到 `/usr/local/bin/dsh`。
 
 然后填入模型密钥并重启：
 

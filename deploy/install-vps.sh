@@ -50,7 +50,12 @@ node -v
 npm -v
 
 echo "==> Installing DSH (${DSH_VERSION}) globally"
-npm install -g "@deepseek-ai/dsh@${DSH_VERSION}"
+npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs "@deepseek-ai/dsh@${DSH_VERSION}"
+# Node installed under /opt/node-v*; npm's global bin is not in PATH, so link dsh.
+NODE_PREFIX="$(dirname "$(dirname "$(npm root -g)")")"
+if [ -x "${NODE_PREFIX}/bin/dsh" ]; then
+  ln -sf "${NODE_PREFIX}/bin/dsh" /usr/local/bin/dsh
+fi
 DSH_BIN="$(command -v dsh || true)"
 if [ -z "$DSH_BIN" ]; then echo "dsh binary not found after npm install" >&2; exit 1; fi
 echo "dsh: ${DSH_BIN} ($(${DSH_BIN} --version 2>/dev/null || echo version-unknown))"
