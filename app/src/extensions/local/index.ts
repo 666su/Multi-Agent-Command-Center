@@ -51,7 +51,7 @@ function configPanel(ctx: DesktopExtensionContext): string {
         填入 VPS 控制面的地址和配对令牌。令牌在服务器 /etc/mcc/mcc.env 的 MCC_TOKEN。
       </div>
       <label style="display:block;color:#8b97a8;font-size:12px;margin:10px 0 4px;">服务器地址</label>
-      <input id="mcc-cc-url" value="${esc(getUrl())}" placeholder="http://YOUR_SERVER/" style="width:100%;box-sizing:border-box;background:#0f141b;border:1px solid #2a3342;border-radius:8px;padding:9px 10px;color:#e6edf5;font:inherit;" />
+<input id="mcc-cc-url" value="${esc(getUrl())}" placeholder="http://YOUR_SERVER/" style="width:100%;box-sizing:border-box;background:#0f141b;border:1px solid #2a3342;border-radius:8px;padding:9px 10px;color:#e6edf5;font:inherit;" />
       <label style="display:block;color:#8b97a8;font-size:12px;margin:14px 0 4px;">配对令牌</label>
       <input id="mcc-cc-token" type="password" value="${esc(getToken())}" placeholder="MCC_TOKEN" style="width:100%;box-sizing:border-box;background:#0f141b;border:1px solid #2a3342;border-radius:8px;padding:9px 10px;color:#e6edf5;font:inherit;" />
       <div style="display:flex;gap:8px;margin-top:18px;">

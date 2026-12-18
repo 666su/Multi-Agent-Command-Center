@@ -147,7 +147,7 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       }
 
       const capHost = (location.hostname || '').toLowerCase();
-      const skipProtoWsHook = ['muse.ai', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'hatch.ai', 'meta.ai', 'meta.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
+      const skipProtoWsHook = ['muse.ai', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
       if (!skipProtoWsHook && typeof window.WebSocket === 'function') {
         const PrevWS = window.WebSocket;
         const origWsSend = PrevWS.prototype.send;
@@ -311,6 +311,10 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         const DANGER_RE = /注销(?:账号|账户)|退出登录|退出账户|确认退出|删除账号|删除账户|停用账号|永久封禁|确认支付|确认付款|立即购买|确认订阅|充值|转账|更改邮箱|delete\s+(?:my\s+)?account|logout|log\s+out|sign\s+out|payment\s+checkout|purchase\s+now|transfer\s+money|deactivate\s+account|reset\s+account/i;
         window.__maamIsDangerText = (s) => DANGER_RE.test(String(s || ''));
         const PROMPT_RE = /授权|审批|权限|批准|请求允许|请求执行|需要你的允许|需要您的允许|需要确认|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|仅允许当前|永久允许|始终允许|总是允许|想(?:要|使用|访问|运行|执行|打开|上传|下载|读取|写入|查看|获取|调用|连接|发送)|允许.{0,28}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|wants to|would like to|asks? to|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
+        const AUTH_PAGE_HOST_RE = /(?:^|\.)(?:auth\.meta\.com|facebook\.com|instagram\.com|accounts\.google\.com|appleid\.apple\.com|idmsa\.apple\.com|login\.microsoftonline\.com)$/i;
+        const AUTH_PAGE_PATH_RE = /\/(?:login|signin|sign-in|oauth|checkpoint|two_factor|two-factor|2fa|authenticator|verify|sso)\b/i;
+        const EMPTY_PANEL_RE = /暂无(?:批准|审批)记录|没有(?:待处理|新的)?(?:批准|审批)|no\s+approvals?|approval\s+history/i;
+        const SHORT_AMBIGUOUS_BTN_RE = /^(?:批准|信任|同意|确认|approve|trust|accept|confirm)$/i;
         const ALWAYS_APPROVE_BTN_RE = /^(?:永久(?:允许|批准|同意|授权|信任)|始终(?:允许|批准|同意|授权)|总是(?:允许|批准|同意|授权)|一律(?:允许|批准|同意)|一直(?:允许|批准)|以后(?:都|均)(?:允许|批准)|全部(?:允许|批准|同意)|不再询问|记住此选择|always\s+(?:allow|approve|accept|permit|grant)|(?:allow|approve|accept|permit|grant)\s+(?:always|forever|permanently|all)|permanently\s+(?:allow|approve)|trust\s+always|remember\s+this(?:\s+choice)?)$/i;
         const SESSION_APPROVE_BTN_RE = /^(?:本(?:轮|次会话|次任务|对话)允许|此对话允许|会话内允许|allow\s+(?:for\s+)?(?:this\s+)?(?:session|chat|conversation)|allow\s+in\s+this\s+(?:chat|session|conversation))$/i;
         const SINGLE_APPROVE_BTN_RE = /^(?:仅?(?:允许|批准)(?:当前|本次|这一次|这次|此次|一次)|(?:允许|批准)(?:当前|本次|一次)?|本次(?:允许|批准)|同意(?:并继续)?|确认(?:授权|允许|继续)|继续执行|allow(?:\s+(?:once|this\s+time|current|this\s+\w+|access|upload|download|run|execute|use))?|approve(?:\s+(?:once|this\s+\w+))?|authorize|grant)$/i;
@@ -338,7 +342,10 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         };
         const isActionableBtn = (b) => {
           if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-          if (b.closest && b.closest('nav, aside')) return false;
+          const role = (b.getAttribute('role') || '').toLowerCase();
+          if (role === 'tab' || role === 'switch' || role === 'menuitem' || role === 'menuitemcheckbox' || role === 'menuitemradio') return false;
+          if (b.hasAttribute('aria-pressed') || b.hasAttribute('aria-selected')) return false;
+          if (b.closest && b.closest('nav, aside, header, [role="tablist"], [data-hatch-status-panel-card]')) return false;
           if (b.closest && (b.closest('[data-dh-pill]') || b.closest('[data-dh-desktop-card]'))) return false;
           return isElVisible(b);
         };
@@ -381,7 +388,17 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
           const targets = [];
           const seenBoxes = new Set();
           try {
-            const allBtns = collectButtons(document);
+            const host = (location && location.hostname ? location.hostname : '').toLowerCase();
+            const path = (location && location.pathname ? location.pathname : '').toLowerCase();
+            if (AUTH_PAGE_HOST_RE.test(host) || AUTH_PAGE_PATH_RE.test(path)) {
+              return targets;
+            }
+            const visibleDialogs = Array.from(
+              document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')
+            ).filter((el) => isElVisible(el));
+            const allBtns = visibleDialogs.length > 0
+              ? visibleDialogs.flatMap((d) => collectButtons(d))
+              : collectButtons(document);
             for (const b of allBtns) {
               if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
               const quickLbl = getBtnQuickLabel(b);
@@ -393,12 +410,12 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
               let bestFallback = null;
               let bestModal = null;
               for (let step = 0; step < 8 && cur && cur !== document.body && cur !== document.documentElement; step++) {
-                if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE') break;
+                if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE' || cur.tagName === 'HEADER') break;
                 let isModal = false;
                 try { isModal = typeof cur.matches === 'function' && cur.matches(MODAL_BOX_SEL); } catch (_) {}
                 const txt = (cur.textContent || '').trim();
                 if (txt.length > 6000) break;
-                if (txt.length >= 4 && !DANGER_RE.test(txt)) {
+                if (txt.length >= 4 && !DANGER_RE.test(txt) && !EMPTY_PANEL_RE.test(txt)) {
                   const boxBtns = collectButtons(cur).filter((x) => {
                     const q = getBtnQuickLabel(x);
                     return q && isActionableBtn(x);
@@ -409,7 +426,12 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                       const xLbl = getBtnLabel(x);
                       return APPROVE_BTN_RE.test(xLbl) && !REJECT_BTN_RE.test(xLbl) && !DANGER_RE.test(xLbl);
                     });
-                    if (approveBtns.length > 0 && (hasReject || (isModal && PROMPT_RE.test(txt)) || (PROMPT_RE.test(txt) && txt.length < 1800))) {
+                    const allShortAmbiguous = approveBtns.length > 0 && approveBtns.every((x) => SHORT_AMBIGUOUS_BTN_RE.test(getBtnLabel(x)));
+                    const promptMatched = PROMPT_RE.test(txt);
+                    const contextOk = allShortAmbiguous
+                      ? (hasReject || (isModal && promptMatched))
+                      : (hasReject || (isModal && promptMatched) || (promptMatched && txt.length < 1800));
+                    if (approveBtns.length > 0 && contextOk) {
                       const cand = { box: cur, approveBtns, text: txt };
                       if (isModal) {
                         bestModal = cand;
@@ -1564,7 +1586,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         };
       }
       const OrigWS = window.WebSocket;
-      const skipWsHook = ['muse.ai', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'hatch.ai', 'meta.ai', 'meta.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
+      const skipWsHook = ['muse.ai', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
       if (!skipWsHook && typeof OrigWS === 'function') {
         window.WebSocket = new Proxy(OrigWS, {
           construct(target, args, newTarget) {
@@ -1873,7 +1895,7 @@ __MAAM_AUTO_APPROVE_WATCHER__
 pub(super) const DOM_PAINT_READY_JS: &str = r#"(() => {
   try {
     if (location.href === 'about:blank') return false;
-    if (document.readyState !== 'complete') return false;
+    if (document.readyState === 'loading') return false;
     const body = document.body;
     if (!body) return false;
     const sheets = document.querySelectorAll('link[rel~="stylesheet"]');
@@ -2008,9 +2030,9 @@ pub(super) const DOM_PAINT_READY_JS: &str = r#"(() => {
     }
 
     if (document.visibilityState === 'hidden') {
-      return (Date.now() - window.__maamReadySince) >= 350;
+      return (Date.now() - window.__maamReadySince) >= 180;
     }
-    return (window.__maamReadyFrames || 0) >= 2 || (Date.now() - window.__maamReadySince) >= 600;
+    return (window.__maamReadyFrames || 0) >= 1 || (Date.now() - window.__maamReadySince) >= 250;
   } catch (_) {
     return false;
   }
@@ -2276,6 +2298,13 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       }
     }
 
+    const isPlaceholderAvatarSrc = (s, altText) => {
+      const combined = (String(s || '') + ' ' + String(altText || '')).toLowerCase();
+      if (!combined.trim()) return false;
+      if (combined.startsWith('data:image/svg+xml')) return true;
+      return /(?:default[-_]?avatar|placeholder|fallback|anonymous|guest|blank|empty|no[-_]?avatar|spinner|loading)/.test(combined);
+    };
+
     const extractAvatar = () => {
       const avatarNow = Date.now();
       if (window.__maamAvatarData && avatarNow - (window.__maamAvatarCheckedAt || 0) < 120000) {
@@ -2314,11 +2343,12 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
           const r = el.getBoundingClientRect();
           if (!isHatchAvatar && (r.width < 16 || r.height < 16 || r.width > 520 || Math.abs(r.width - r.height) > 64)) continue;
           if (isHatchAvatar && r.width > 520) continue;
-          if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0) {
+          if (el.tagName === 'IMG' && el.complete && el.naturalWidth >= 24 && el.naturalHeight >= 24) {
+            if (isPlaceholderAvatarSrc(el.currentSrc || el.src, el.alt)) continue;
             target = el;
             break;
           }
-          if (el.tagName === 'VIDEO' && el.readyState >= 2 && el.videoWidth > 0) {
+          if (el.tagName === 'VIDEO' && el.readyState >= 2 && el.videoWidth >= 24 && el.videoHeight >= 24) {
             target = el;
             break;
           }
@@ -2334,7 +2364,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       try {
         const sw = target.tagName === 'VIDEO' ? target.videoWidth : target.naturalWidth;
         const sh = target.tagName === 'VIDEO' ? target.videoHeight : target.naturalHeight;
-        if (!sw || !sh) return window.__maamApiAvatar || window.__maamAvatarData || '';
+        if (!sw || !sh || sw < 24 || sh < 24) return window.__maamApiAvatar || window.__maamAvatarData || '';
         const size = 72;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -2347,15 +2377,21 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
         ctx.drawImage(target, sx, sy, side, side, 0, 0, size, size);
         const px = ctx.getImageData(0, 0, size, size).data;
         let visible = 0;
-        for (let i = 3; i < px.length; i += 64) {
-          if (px[i] > 12) { visible++; if (visible >= 4) break; }
+        const buckets = new Set();
+        for (let i = 0; i < px.length; i += 48) {
+          if (px[i + 3] > 20) {
+            visible++;
+            const bucket = ((px[i] >> 5) << 6) | ((px[i + 1] >> 5) << 3) | (px[i + 2] >> 5);
+            buckets.add(bucket);
+            if (visible >= 8 && buckets.size >= 2) break;
+          }
         }
-        if (visible < 4) return window.__maamApiAvatar || window.__maamAvatarData || '';
+        if (visible < 8 || buckets.size < 2) return window.__maamApiAvatar || window.__maamAvatarData || '';
         let dataUrl = canvas.toDataURL('image/webp', 0.86);
         if (!dataUrl || dataUrl.length < 32) {
           dataUrl = canvas.toDataURL('image/png');
         }
-        if (dataUrl && dataUrl.startsWith('data:image/') && dataUrl.length < 60000) {
+        if (dataUrl && dataUrl.startsWith('data:image/') && !dataUrl.startsWith('data:image/svg+xml') && dataUrl.length >= 400 && dataUrl.length < 60000) {
           window.__maamAvatarKey = srcKey;
           window.__maamAvatarData = dataUrl;
           window.__maamAvatarCheckedAt = avatarNow;
@@ -2692,8 +2728,43 @@ pub(super) fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment
     const dt = new DataTransfer();
     dt.items.add(file);
 
+    const isNonComposerFileInput = (inp) => {
+      if (!inp || inp.disabled) return true;
+      const meta = [
+        inp.id,
+        inp.name,
+        typeof inp.className === 'string' ? inp.className : '',
+        inp.getAttribute('aria-label') || '',
+        inp.getAttribute('data-testid') || '',
+      ].join(' ').toLowerCase();
+      if (/avatar|profile|portrait|headshot|logo|cover|banner|头像|个人资料/.test(meta)) return true;
+      if (inp.closest && inp.closest('header, nav, aside, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [class*="avatar" i], [id*="avatar" i], [data-testid*="avatar" i], [aria-label*="avatar" i], [aria-label*="头像"], [class*="profile" i], [data-testid*="profile" i], [class*="sidebar" i]')) {
+        return true;
+      }
+      return false;
+    };
+
+    const pickComposerFileInput = (candidates) => {
+      if (!composer || !candidates.length) return null;
+      const form = composer.closest('form');
+      if (form) {
+        const inForm = candidates.find((inp) => form.contains(inp));
+        if (inForm) return inForm;
+      }
+      let cur = composer.parentElement;
+      for (let d = 0; cur && d < 5; d++) {
+        const tag = (cur.tagName || '').toLowerCase();
+        if (tag === 'body' || tag === 'html' || tag === 'main') break;
+        if (cur.querySelector && cur.querySelector('[data-testid="message-list"], [data-message-author-role], article')) break;
+        const found = candidates.find((inp) => cur.contains(inp));
+        if (found) return found;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+
     const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter((inp) => {
-      if (inp.disabled) return false;
+      if (isNonComposerFileInput(inp)) return false;
       const acc = (inp.getAttribute('accept') || '').toLowerCase();
       if (acc && /(?:image|audio|video)\//.test(acc) && !/(?:\.md|\.txt|text\/|application\/|\*)/.test(acc)) {
         return false;
@@ -2701,15 +2772,8 @@ pub(super) fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment
       return true;
     });
 
-    if (fileInputs.length > 0) {
-      let picked = fileInputs[fileInputs.length - 1];
-      if (composer) {
-        const bar = composer.closest('form') || composer.parentElement?.parentElement || composer.parentElement;
-        if (bar) {
-          const inBar = fileInputs.find((inp) => bar.contains(inp));
-          if (inBar) picked = inBar;
-        }
-      }
+    const picked = pickComposerFileInput(fileInputs);
+    if (picked) {
       try {
         const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files');
         if (desc && typeof desc.set === 'function') {
@@ -2725,7 +2789,8 @@ pub(super) fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment
       return JSON.stringify({ dispatched: true, via: 'file_input' });
     }
 
-    const dropTarget = composer || document.body;
+    if (!composer) return JSON.stringify({ dispatched: false, reason: 'no_composer' });
+    const dropTarget = composer;
     if (!dropTarget) return JSON.stringify({ dispatched: false });
     let pasted = false;
     try {
@@ -2837,19 +2902,47 @@ pub(super) fn build_group_attach_binary_files_js(
       return tokens.some((tok) => tok === mimeType || (mimeMajor && tok === (mimeMajor + '/*')) || (ext && tok === ext));
     };
 
-    const allInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter((inp) => !inp.disabled);
+    const isNonComposerFileInput = (inp) => {
+      if (!inp || inp.disabled) return true;
+      const meta = [
+        inp.id,
+        inp.name,
+        typeof inp.className === 'string' ? inp.className : '',
+        inp.getAttribute('aria-label') || '',
+        inp.getAttribute('data-testid') || '',
+      ].join(' ').toLowerCase();
+      if (/avatar|profile|portrait|headshot|logo|cover|banner|头像|个人资料/.test(meta)) return true;
+      if (inp.closest && inp.closest('header, nav, aside, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [class*="avatar" i], [id*="avatar" i], [data-testid*="avatar" i], [aria-label*="avatar" i], [aria-label*="头像"], [class*="profile" i], [data-testid*="profile" i], [class*="sidebar" i]')) {
+        return true;
+      }
+      return false;
+    };
+
+    const pickComposerFileInput = (candidates) => {
+      if (!composer || !candidates.length) return null;
+      const form = composer.closest('form');
+      if (form) {
+        const inForm = candidates.find((inp) => form.contains(inp));
+        if (inForm) return inForm;
+      }
+      let cur = composer.parentElement;
+      for (let d = 0; cur && d < 5; d++) {
+        const tag = (cur.tagName || '').toLowerCase();
+        if (tag === 'body' || tag === 'html' || tag === 'main') break;
+        if (cur.querySelector && cur.querySelector('[data-testid="message-list"], [data-message-author-role], article')) break;
+        const found = candidates.find((inp) => cur.contains(inp));
+        if (found) return found;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+
+    const allInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter((inp) => !isNonComposerFileInput(inp));
     const compatibleAll = allInputs.filter((inp) => builtFiles.every((f) => matchesAccept(inp, f)));
     const candidateInputs = compatibleAll.length > 0 ? compatibleAll : allInputs;
 
-    if (candidateInputs.length > 0) {
-      let picked = candidateInputs[candidateInputs.length - 1];
-      if (composer) {
-        const bar = composer.closest('form') || composer.parentElement?.parentElement || composer.parentElement;
-        if (bar) {
-          const inBar = candidateInputs.find((inp) => bar.contains(inp));
-          if (inBar) picked = inBar;
-        }
-      }
+    const picked = pickComposerFileInput(candidateInputs);
+    if (picked) {
       const multiCapable = Boolean(picked.multiple) || builtFiles.length === 1;
       if (multiCapable) {
         const dt = new DataTransfer();
@@ -2870,9 +2963,10 @@ pub(super) fn build_group_attach_binary_files_js(
       }
     }
 
+    if (!composer) return JSON.stringify({ dispatched: false, count: 0, reason: 'no_composer' });
     const dt = new DataTransfer();
     for (const f of builtFiles) dt.items.add(f);
-    const dropTarget = composer || document.body;
+    const dropTarget = composer;
     if (!dropTarget) return JSON.stringify({ dispatched: false, count: 0 });
     let pasted = false;
     try {
@@ -4076,22 +4170,23 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
       if (r.width === 0 && r.height === 0) return false;
       return r.right < colRect.left - 16 || r.left > colRect.right + 16;
     };
+    const nonMessageOverlaySel = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-testid*="avatar" i], [class*="avatar-edit" i], [class*="avatar-modal" i], [class*="avatar-crop" i], [class*="cropper" i], [class*="profile-card" i]';
     const isExcluded = (el) => Boolean(
       (composerBar && composerBar.contains(el))
-      || (el.closest && el.closest('nav, aside, header, footer, form'))
+      || (el.closest && el.closest('nav, aside, header, footer, form, ' + nonMessageOverlaySel))
       || isOutOfColBounds(el)
     );
     const isMessageWrapper = (el) => {
       const tid = (el.getAttribute('data-testid') || '').toLowerCase();
-      if (/list|container|scroll|wrapper|feed|history|timestamp|time|date|header|footer|avatar/.test(tid)) return true;
+      if (/list|container|scroll|wrapper|feed|history|timestamp|time|date|header|footer|avatar|profile|dialog|modal|cropper/.test(tid)) return true;
       const nested = el.querySelectorAll('[data-message-author-role], [data-role], [data-testid="message-bubble"], [data-testid="message-text"], article').length;
       return nested > 1;
     };
     const extractCleanText = (rootNode, skipChrome) => {
       if (!rootNode) return '';
       const skipSel = skipChrome
-        ? 'nav, aside, header, footer, form, button, script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"]'
-        : 'script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"]';
+        ? 'nav, aside, header, footer, form, button, script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"], ' + nonMessageOverlaySel
+        : 'script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"], ' + nonMessageOverlaySel;
       const blockSel = 'p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, article, section';
       const parts = [];
       const seenAnchors = new WeakSet();
@@ -4303,7 +4398,7 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
 
     const extractAfterUserTurn = (rootNode, turnBox) => {
       if (!rootNode || !turnBox) return { text: '', hasFreshDom: false };
-      const skipSel = 'nav, aside, header, footer, form, button, script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"]';
+      const skipSel = 'nav, aside, header, footer, form, button, script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"], ' + nonMessageOverlaySel;
       const blockSel = 'p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, article, section';
       const parts = [];
       let hasFreshDom = false;
@@ -4868,22 +4963,23 @@ pub(super) fn build_group_sync_latest_js(
       if (r.width === 0 && r.height === 0) return false;
       return r.right < colRect.left - 16 || r.left > colRect.right + 16;
     };
+    const nonMessageOverlaySel = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-testid*="avatar" i], [class*="avatar-edit" i], [class*="avatar-modal" i], [class*="avatar-crop" i], [class*="cropper" i], [class*="profile-card" i]';
     const isExcluded = (el) => Boolean(
       (composerBar && composerBar.contains(el))
-      || (el.closest && el.closest('nav, aside, header, footer, form'))
+      || (el.closest && el.closest('nav, aside, header, footer, form, ' + nonMessageOverlaySel))
       || isOutOfColBounds(el)
     );
     const isMessageWrapper = (el) => {
       const tid = (el.getAttribute('data-testid') || '').toLowerCase();
-      if (/list|container|scroll|wrapper|feed|history|timestamp|time|date|header|footer|avatar/.test(tid)) return true;
+      if (/list|container|scroll|wrapper|feed|history|timestamp|time|date|header|footer|avatar|profile|dialog|modal|cropper/.test(tid)) return true;
       const nested = el.querySelectorAll('[data-message-author-role], [data-role], [data-testid="message-bubble"], [data-testid="message-text"], article').length;
       return nested > 1;
     };
     const extractCleanText = (rootNode, skipChrome) => {
       if (!rootNode) return '';
       const skipSel = skipChrome
-        ? 'nav, aside, header, footer, form, button, script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"]'
-        : 'script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"]';
+        ? 'nav, aside, header, footer, form, button, script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"], ' + nonMessageOverlaySel
+        : 'script, style, time, svg, noscript, template, [hidden], [aria-hidden="true"], ' + nonMessageOverlaySel;
       const blockSel = 'p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, article, section';
       const parts = [];
       const seenAnchors = new WeakSet();
