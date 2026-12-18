@@ -1283,7 +1283,7 @@ impl SessionManager {
         let mut should_stop = false;
         let mut emitted_snap: Option<ManagerSnapshot> = None;
         let mut push_events: Vec<(String, crate::self_hosted_sync::SyncEventPayload)> = Vec::new();
-        let mut notify_info: Option<(String, String)> = None;
+        let mut notify_info: Option<(String, String, String)> = None;
         let mut updated_action_msgs: Vec<(String, String)> = Vec::new();
 
         let processed = {
@@ -1387,7 +1387,7 @@ impl SessionManager {
                     false,
                     mgr.ui_english.load(Ordering::Relaxed),
                   );
-                  notify_info = Some((format!("Dot · {alias}"), preview));
+                  notify_info = Some((format!("我是 {alias}"), preview, clean_text.clone()));
                 }
                 push_events.push((
                   msg_id,
@@ -1431,7 +1431,7 @@ impl SessionManager {
         if let Some(snap_out) = emitted_snap {
           mgr.emit_snapshot(&app_h, &snap_out);
         }
-        if let Some((title, body)) = notify_info {
+        if let Some((title, body, full_body)) = notify_info {
           mgr
             .notify_ai_reply(
               &app_h,
@@ -1441,6 +1441,7 @@ impl SessionManager {
               Some(key.provider_id.as_str().to_string()),
               Some(key.uuid.clone()),
               None,
+              Some(full_body),
             )
             .await;
         }

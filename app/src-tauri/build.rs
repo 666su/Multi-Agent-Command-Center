@@ -72,6 +72,7 @@ const APP_COMMANDS: &[&str] = &[
   "update_app_settings",
   "translate_text",
   "test_reply_notification",
+  "test_telegram_notification",
   "switch_direct_chat_topic",
   "delete_direct_chat_topic",
   "save_prompt_template",

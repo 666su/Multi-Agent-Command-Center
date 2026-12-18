@@ -80,6 +80,7 @@
     "allow-update-app-settings",
     "allow-translate-text",
     "allow-test-reply-notification",
+    "allow-test-telegram-notification",
     "allow-switch-direct-chat-topic",
     "allow-delete-direct-chat-topic",
     "allow-save-prompt-template",

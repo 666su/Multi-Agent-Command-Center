@@ -4243,6 +4243,149 @@ async fn try_recover_muse_reply_from_history(
   }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MuseHistorySummary {
+  pub(crate) session_id: Option<String>,
+  pub(crate) session_title: Option<String>,
+  pub(crate) latest_key: Option<String>,
+  pub(crate) latest_text: String,
+}
+
+/// Fetch the recent Muse chat history for one account.  When `session_id` is
+/// absent the daemon returns the account's current/latest conversation, which
+/// is what the background notification watcher wants.
+pub(crate) async fn fetch_muse_recent_history(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  session_id: Option<&str>,
+  limit: usize,
+) -> Result<Value, String> {
+  let client = build_protocol_http_client(proxy_url, 20)?;
+  let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(conn) => conn,
+    ProtocolOutcome::NeedsAuth(message) => return Err(message),
+    ProtocolOutcome::FallbackWebView(message) => return Err(message),
+    ProtocolOutcome::NeedsApproval { .. } => {
+      return Err("Muse 历史接口需要人工审批".to_string())
+    }
+  };
+  let path = muse_history_path_with_limit(session_id, limit.max(1));
+  let (status, value) = conn
+    .unary_json(SERVICE_DAEMON, "GET", &path, &[], Duration::from_secs(10))
+    .await
+    .map_err(|err| format!("Muse 历史接口请求失败: {err}"))?;
+  if (200..300).contains(&status) {
+    Ok(value)
+  } else {
+    Err(format!("Muse 历史接口返回 HTTP {status}"))
+  }
+}
+
+/// Extract the latest assistant reply from a `/chat/history` response.
+///
+/// The key is stable for one reply (message id / seq, falling back to a text
+/// hash), so the background watcher can tell a genuinely new reply from the
+/// same one seen on the previous poll.
+pub(crate) fn summarize_muse_history(hist_val: &Value) -> MuseHistorySummary {
+  let root = hist_val
+    .get("data")
+    .or_else(|| hist_val.get("result"))
+    .unwrap_or(hist_val);
+  let session_id = root
+    .get("session_id")
+    .or_else(|| root.get("sessionId"))
+    .or_else(|| root.get("chat_session_id"))
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|value| !value.is_empty())
+    .map(str::to_string)
+    .or_else(|| {
+      root
+        .get("session")
+        .and_then(|session| session.get("id").or_else(|| session.get("session_id")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+    });
+  let session_title = root
+    .get("title")
+    .or_else(|| root.get("chat_title"))
+    .or_else(|| root.get("session_title"))
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|value| !value.is_empty())
+    .map(str::to_string)
+    .or_else(|| {
+      root
+        .get("session")
+        .and_then(|session| session.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+    });
+
+  let entries = muse_history_entries_sorted(hist_val);
+  let after_last_user = entries
+    .iter()
+    .rposition(|entry| history_entry_role(entry) == "user")
+    .map(|index| index + 1)
+    .unwrap_or(0);
+  let mut latest_key = None;
+  let mut latest_text = String::new();
+  for entry in entries.into_iter().skip(after_last_user) {
+    let payload = entry.get("payload").unwrap_or(entry);
+    if history_entry_role(entry) != "assistant" || is_muse_subagent_event(entry, payload) {
+      continue;
+    }
+    let candidate = entry
+      .get("display_text")
+      .and_then(extract_muse_value_text)
+      .or_else(|| payload.get("display_text").and_then(extract_muse_value_text))
+      .or_else(|| entry.get("content").and_then(extract_muse_value_text))
+      .or_else(|| payload.get("content").and_then(extract_muse_value_text))
+      .or_else(|| entry.get("text").and_then(extract_muse_value_text))
+      .or_else(|| payload.get("text").and_then(extract_muse_value_text));
+    let Some(text) = candidate else {
+      continue;
+    };
+    if text.trim().is_empty() {
+      continue;
+    }
+    let key = muse_field(entry, "message_id")
+      .or_else(|| muse_field(entry, "id"))
+      .or_else(|| muse_field(entry, "node_id"))
+      .map(str::to_string)
+      .or_else(|| {
+        entry
+          .get("seq")
+          .and_then(Value::as_i64)
+          .map(|seq| format!("seq:{seq}"))
+      })
+      .or_else(|| {
+        payload
+          .get("seq")
+          .and_then(Value::as_i64)
+          .map(|seq| format!("seq:{seq}"))
+      })
+      .unwrap_or_else(|| {
+        let mut hasher = Sha256::new();
+        hasher.update(text.as_bytes());
+        format!("text:{:x}", hasher.finalize())
+      });
+    latest_key = Some(key);
+    latest_text = text;
+  }
+
+  MuseHistorySummary {
+    session_id,
+    session_title,
+    latest_key,
+    latest_text,
+  }
+}
+
 async fn finalize_muse_reply_media(
   conn: &mut MuseNoiseConn,
   proxy_url: Option<&url::Url>,
@@ -8478,5 +8621,38 @@ mod tests {
     assert_eq!(latest_text, "最新版本已送达。");
     assert_eq!(latest_cands.len(), 1);
     assert_eq!(latest_cands[0].kind, "video");
+  }
+
+  #[test]
+  fn summarize_history_finds_latest_reply_after_last_user() {
+    let hist = serde_json::json!({
+      "data": {
+        "session_id": "sess-1",
+        "title": "测试对话",
+        "chat_events": [
+          { "seq": 1, "event": "message.user", "payload": { "content": "第一问" } },
+          { "seq": 2, "event": "message.assistant", "payload": { "message_id": "m-old", "content": "第一答" } },
+          { "seq": 3, "event": "message.user", "payload": { "content": "第二问" } },
+          { "seq": 4, "event": "message.assistant", "payload": { "message_id": "m-new", "content": "第二答" } }
+        ]
+      }
+    });
+    let summary = summarize_muse_history(&hist);
+    assert_eq!(summary.session_id.as_deref(), Some("sess-1"));
+    assert_eq!(summary.session_title.as_deref(), Some("测试对话"));
+    assert_eq!(summary.latest_key.as_deref(), Some("m-new"));
+    assert_eq!(summary.latest_text, "第二答");
+
+    let no_reply = serde_json::json!({
+      "data": {
+        "chat_events": [
+          { "seq": 1, "event": "message.assistant", "payload": { "message_id": "m-old", "content": "旧答" } },
+          { "seq": 2, "event": "message.user", "payload": { "content": "等待回答" } }
+        ]
+      }
+    });
+    let summary = summarize_muse_history(&no_reply);
+    assert!(summary.latest_key.is_none());
+    assert!(summary.latest_text.is_empty());
   }
 }

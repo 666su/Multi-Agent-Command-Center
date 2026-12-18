@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-telegram-notification"
+description = "Enables the test_telegram_notification command without any pre-configured scope."
+commands.allow = ["test_telegram_notification"]
+
+[[permission]]
+identifier = "deny-test-telegram-notification"
+description = "Denies the test_telegram_notification command without any pre-configured scope."
+commands.deny = ["test_telegram_notification"]

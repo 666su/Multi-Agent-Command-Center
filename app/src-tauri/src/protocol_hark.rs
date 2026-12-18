@@ -5,6 +5,7 @@ use crate::protocol_client::{
 use crate::storage::{DirectApprovalOption, DirectApprovalRequest, GroupMediaAttachment, QuotaDetail};
 use base64::Engine as _;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
@@ -1245,6 +1246,117 @@ async fn fetch_main_hark_conversation(
     return ProtocolOutcome::FallbackWebView("Hark 主会话缺少 conversationId".to_string());
   };
   ProtocolOutcome::Ok(cid.to_string())
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HarkHistorySummary {
+  pub(crate) conversation_id: Option<String>,
+  pub(crate) latest_key: Option<String>,
+  pub(crate) latest_text: String,
+}
+
+fn summarize_hark_messages(
+  messages: &HashMap<String, HarkMsgState>,
+) -> (Option<String>, String) {
+  let mut ordered: Vec<&HarkMsgState> = messages.values().collect();
+  ordered.sort_by(|a, b| {
+    a.first_seen_order
+      .cmp(&b.first_seen_order)
+      .then_with(|| a.id.cmp(&b.id))
+  });
+  let last_user_order = ordered
+    .iter()
+    .rev()
+    .find(|m| m.role.eq_ignore_ascii_case("user"))
+    .map(|m| m.first_seen_order)
+    .unwrap_or(0);
+  let after: Vec<&HarkMsgState> = ordered
+    .into_iter()
+    .filter(|m| {
+      m.first_seen_order > last_user_order && m.role.eq_ignore_ascii_case("assistant")
+    })
+    .collect();
+  if after.is_empty() {
+    return (None, String::new());
+  }
+  let active = after.iter().any(|m| {
+    m.is_streaming
+      || matches!(
+        m.job_status.to_ascii_lowercase().as_str(),
+        "running" | "pending" | "queued" | "generating" | "searching" | "processing"
+      )
+  });
+  if active {
+    return (None, String::new());
+  }
+  let mut parts: Vec<&str> = Vec::new();
+  for m in &after {
+    let text = m.content.trim();
+    if !text.is_empty() && !parts.iter().any(|existing| *existing == text) {
+      parts.push(text);
+    }
+  }
+  if parts.is_empty() {
+    return (None, String::new());
+  }
+  let latest_text = parts.join("\n\n");
+  let last = after.last().unwrap();
+  let latest_key = if !last.id.trim().is_empty() {
+    Some(last.id.clone())
+  } else {
+    let mut hasher = Sha256::new();
+    hasher.update(latest_text.as_bytes());
+    Some(format!("text:{:x}", hasher.finalize()))
+  };
+  (latest_key, latest_text)
+}
+
+/// Fetch the current Hark main-conversation snapshot with a fresh poll
+/// manager.  This works without sending a message, so the notification
+/// watcher can see replies even when the account's webview is closed.
+pub(crate) async fn fetch_hark_recent_summary(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  timezone: &str,
+  bound_thread_url: Option<&str>,
+) -> Result<HarkHistorySummary, String> {
+  let mut client = build_protocol_http_client(proxy_url, 30)?;
+  let cid = if let Some(cid) = bound_thread_url.and_then(parse_hark_cid_from_thread_url) {
+    cid
+  } else {
+    match fetch_main_hark_conversation(&mut client, proxy_url, cookie_header, timezone).await {
+      ProtocolOutcome::Ok(cid) => cid,
+      ProtocolOutcome::NeedsAuth(message) => return Err(message),
+      ProtocolOutcome::FallbackWebView(message) => return Err(message),
+      ProtocolOutcome::NeedsApproval { .. } => {
+        return Err("Hark 主会话需要人工审批".to_string())
+      }
+    }
+  };
+  let manager_id = Uuid::new_v4().hyphenated().to_string();
+  let poll_json = poll_hark_once_with_retry(&mut client, proxy_url, cookie_header, &cid, &manager_id)
+    .await
+    .map_err(|err| format!("Hark 后台轮询失败: {err}"))?
+    .ok_or_else(|| "Hark 后台轮询无响应".to_string())?;
+  let mut messages: HashMap<String, HarkMsgState> = HashMap::new();
+  let ignored_request_ids = HashSet::new();
+  if let Some(frames) = poll_json.get("frames").and_then(|value| value.as_array()) {
+    for frame in frames {
+      if let Some(raw) = frame.as_str() {
+        apply_hark_frame_with_ctx(raw, &cid, &ignored_request_ids, &mut messages);
+      } else if frame.is_object() {
+        apply_hark_frame_val_with_ctx(frame, &cid, &ignored_request_ids, &mut messages);
+      }
+    }
+  } else {
+    apply_hark_frame_val_with_ctx(&poll_json, &cid, &ignored_request_ids, &mut messages);
+  }
+  let (latest_key, latest_text) = summarize_hark_messages(&messages);
+  Ok(HarkHistorySummary {
+    conversation_id: Some(cid),
+    latest_key,
+    latest_text,
+  })
 }
 
 async fn upload_hark_attachments(
@@ -2784,5 +2896,84 @@ mod tests {
     assert!(
       matches!(res_multi, Some(HarkPollDecision::Complete(ref t, _)) if t == "本轮准确回复\n\n第二段工具结论")
     );
+  }
+
+  #[test]
+  fn summarize_hark_messages_returns_latest_completed_reply() {
+    let mut messages = HashMap::new();
+    messages.insert(
+      "u1".to_string(),
+      HarkMsgState {
+        id: "u1".to_string(),
+        role: "user".to_string(),
+        content: "第一问".to_string(),
+        first_seen_order: 1,
+        ..Default::default()
+      },
+    );
+    messages.insert(
+      "a1".to_string(),
+      HarkMsgState {
+        id: "a1".to_string(),
+        role: "assistant".to_string(),
+        content: "第一答".to_string(),
+        job_status: "completed".to_string(),
+        first_seen_order: 2,
+        ..Default::default()
+      },
+    );
+    messages.insert(
+      "u2".to_string(),
+      HarkMsgState {
+        id: "u2".to_string(),
+        role: "user".to_string(),
+        content: "第二问".to_string(),
+        first_seen_order: 3,
+        ..Default::default()
+      },
+    );
+    messages.insert(
+      "a2".to_string(),
+      HarkMsgState {
+        id: "a2".to_string(),
+        role: "assistant".to_string(),
+        content: "第二答".to_string(),
+        job_status: "completed".to_string(),
+        first_seen_order: 4,
+        ..Default::default()
+      },
+    );
+    let (key, text) = summarize_hark_messages(&messages);
+    assert_eq!(key.as_deref(), Some("a2"));
+    assert_eq!(text, "第二答");
+  }
+
+  #[test]
+  fn summarize_hark_messages_waits_while_streaming() {
+    let mut messages = HashMap::new();
+    messages.insert(
+      "u1".to_string(),
+      HarkMsgState {
+        id: "u1".to_string(),
+        role: "user".to_string(),
+        content: "问题".to_string(),
+        first_seen_order: 1,
+        ..Default::default()
+      },
+    );
+    messages.insert(
+      "a1".to_string(),
+      HarkMsgState {
+        id: "a1".to_string(),
+        role: "assistant".to_string(),
+        content: "正在回答".to_string(),
+        is_streaming: true,
+        first_seen_order: 2,
+        ..Default::default()
+      },
+    );
+    let (key, text) = summarize_hark_messages(&messages);
+    assert!(key.is_none());
+    assert!(text.is_empty());
   }
 }

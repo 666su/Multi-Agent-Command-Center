@@ -27,6 +27,7 @@ mod singbox_sidecar;
 mod site_adapters;
 mod storage;
 mod sync_bundle;
+mod telegram_notify;
 mod updater;
 
 use platform::ProxyTestResult;
@@ -1372,6 +1373,13 @@ async fn update_app_settings(
   reply_sound_custom_data_url: Option<String>,
   clear_reply_sound_custom: Option<bool>,
   notify_only_when_background: Option<bool>,
+  telegram_notify_enabled: Option<bool>,
+  telegram_bot_token: Option<String>,
+  telegram_chat_ids: Option<String>,
+  telegram_api_base: Option<String>,
+  telegram_proxy_url: Option<String>,
+  telegram_include_preview: Option<bool>,
+  telegram_muted_accounts: Option<Vec<String>>,
   download_directory: Option<String>,
   translation_engine: Option<String>,
   translation_target_lang: Option<String>,
@@ -1403,6 +1411,13 @@ async fn update_app_settings(
       reply_sound_custom_data_url,
       clear_reply_sound_custom,
       notify_only_when_background,
+      telegram_notify_enabled,
+      telegram_bot_token,
+      telegram_chat_ids,
+      telegram_api_base,
+      telegram_proxy_url,
+      telegram_include_preview,
+      telegram_muted_accounts,
       download_directory,
       translation_engine,
       translation_target_lang,
@@ -1440,6 +1455,31 @@ async fn test_reply_notification(
     return Err("仅账号管理页可以测试通知".to_string());
   }
   mgr.test_reply_notification(&app, enable_popup, enable_sound).await
+}
+
+#[tauri::command]
+async fn test_telegram_notification(
+  webview: tauri::Webview,
+  bot_token: String,
+  chat_ids: String,
+  api_base: Option<String>,
+  proxy_url: Option<String>,
+  include_preview: Option<bool>,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以测试 Telegram 通知".to_string());
+  }
+  telegram_notify::validate_api_base(api_base.as_deref().unwrap_or(""))?;
+  telegram_notify::validate_proxy_url(proxy_url.as_deref().unwrap_or(""))?;
+  let config = telegram_notify::TelegramNotifyConfig {
+    enabled: true,
+    bot_token: bot_token.trim().chars().take(200).collect(),
+    chat_ids: chat_ids.trim().chars().take(500).collect(),
+    api_base: api_base.unwrap_or_default().trim().chars().take(300).collect(),
+    proxy_url: proxy_url.unwrap_or_default().trim().chars().take(300).collect(),
+    include_preview: include_preview.unwrap_or(true),
+  };
+  telegram_notify::send_test(&config).await
 }
 
 #[tauri::command]
@@ -3489,6 +3529,7 @@ pub fn run() {
       update_app_settings,
       translate_text,
       test_reply_notification,
+      test_telegram_notification,
       switch_direct_chat_topic,
       delete_direct_chat_topic,
       save_prompt_template,

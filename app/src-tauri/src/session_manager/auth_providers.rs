@@ -1163,7 +1163,7 @@ impl SessionManager {
       };
 
       let mut dirty = false;
-      let mut notify_msg: Option<(String, String)> = None;
+      let mut notify_msg: Option<(String, String, String)> = None;
       let mut desktop_action_target: Option<(String, String)> = None;
       let chat = &mut locked.store.cue_direct_chats[pos];
       if let Some(tu) = thread_url.filter(|s| !s.trim().is_empty()) {
@@ -1296,7 +1296,7 @@ impl SessionManager {
                   &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
                 );
                 if !clean_text.is_empty() || !media.is_empty() {
-                  notify_msg = Some((format!("Cue · {alias}"), preview));
+                  notify_msg = Some((format!("我是 {alias}"), preview, clean_text.clone()));
                 }
                 let target = &mut chat.messages[err_idx];
                 target.status = GroupReplyStatus::Done;
@@ -1318,7 +1318,7 @@ impl SessionManager {
             let preview = Self::format_notification_preview(
               &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
             );
-            notify_msg = Some((format!("Cue · {alias}"), preview));
+            notify_msg = Some((format!("我是 {alias}"), preview, clean_text.clone()));
           }
 
           let created_at_ms = if m.created_at_ms > 0 { m.created_at_ms } else { now_ms() };
@@ -1381,7 +1381,7 @@ impl SessionManager {
 
     if let Some(snap) = snap_opt {
       self.emit_snapshot(app, &snap);
-      if let Some((title, body)) = notify_msg {
+      if let Some((title, body, full_body)) = notify_msg {
         self
           .notify_ai_reply(
             app,
@@ -1391,6 +1391,7 @@ impl SessionManager {
             Some("cue".to_string()),
             Some(uuid.to_string()),
             None,
+            Some(full_body),
           )
           .await;
       }

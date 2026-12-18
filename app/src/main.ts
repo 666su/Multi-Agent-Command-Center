@@ -588,6 +588,16 @@ type ModalMode =
       replySoundCustomDataUrl: string | null;
       clearReplySoundCustom: boolean;
       notifyOnlyWhenBackground: boolean;
+      telegramNotifyEnabled: boolean;
+      telegramBotToken: string;
+      telegramChatIds: string;
+      telegramApiBase: string;
+      telegramProxyUrl: string;
+      telegramIncludePreview: boolean;
+      telegramMutedAccounts: string[];
+      telegramTesting?: boolean;
+      telegramMessage?: string | null;
+      telegramError?: string | null;
       bridgeEnabled: boolean;
       bridgePort: number;
       bridgeMaxSteps: number;
@@ -4723,6 +4733,28 @@ function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" 
   `;
 }
 
+function getHomepageOrderedAccounts(state: ManagerSnapshot): AccountRecord[] {
+  const directChatMap = new Map<string, CueDirectChatRecord>();
+  for (const dc of state.cueDirectChats ?? []) {
+    directChatMap.set(`${dc.providerId ?? "cue"}:${dc.accountUuid}`, dc);
+  }
+  const entries = state.accounts.map((account) => {
+    const id = `acc:${account.providerId}:${account.uuid}`;
+    const directChat = directChatMap.get(`${account.providerId}:${account.uuid}`);
+    const latestDirectTs = latestMessageTimestamp(directChat?.messages);
+    return {
+      id,
+      pinned: desktopPinnedIds.has(id),
+      orderRank: 1,
+      timeMs: latestDirectTs || account.createdAtMs,
+      activityMs: Math.max(latestDirectTs, chatLastTouchMs[id] ?? 0),
+      account,
+    };
+  });
+  sortChatEntries(entries);
+  return entries.map((entry) => entry.account);
+}
+
 function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
   const providerMap = new Map(state.providers.map((p) => [p.id, p]));
   const directChatMap = new Map<string, CueDirectChatRecord>();
@@ -8679,6 +8711,36 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ` : ""}
     `;
 
+    const telegramOrderedAccounts = getHomepageOrderedAccounts(state);
+    const telegramProviderMap = new Map(
+      state.providers.map((provider) => [provider.id, provider])
+    );
+    const telegramProviderOrder = new Map(
+      state.providers.map((provider, index) => [provider.id, index])
+    );
+    const telegramGroups = new Map<string, AccountRecord[]>();
+    for (const account of telegramOrderedAccounts) {
+      const group = telegramGroups.get(account.providerId);
+      if (group) {
+        group.push(account);
+      } else {
+        telegramGroups.set(account.providerId, [account]);
+      }
+    }
+    const telegramAccountGroups = Array.from(telegramGroups.entries())
+      .map(([providerId, accounts]) => ({
+        providerId,
+        label:
+          localizeProviderShortName(telegramProviderMap.get(providerId)) || providerId,
+        accounts,
+      }))
+      .sort((a, b) => {
+        const ai = telegramProviderOrder.get(a.providerId) ?? Number.MAX_SAFE_INTEGER;
+        const bi = telegramProviderOrder.get(b.providerId) ?? Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+        return a.label.localeCompare(b.label);
+      });
+
     const notificationsTabHtml = `
       <div class="setting-field">
         <div class="setting-field-head">
@@ -8735,7 +8797,64 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <span class="setting-label">${tHtml("仅窗口后台或非当前会话时提醒")}</span>
           <input id="modal-notify-background-only-checkbox" class="setting-checkbox" type="checkbox" ${modal.notifyOnlyWhenBackground ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
-        <div class="modal-hint">${tHtml("覆盖协议直聊与群聊 AI 回复，可随时关闭通知或声音；网页模式不触发。")}</div>
+        <div class="modal-hint">${tHtml("覆盖协议直聊与群聊 AI 回复；Muse / Hark 账号会在后台轮询，即使对话框未打开也会通知。本按钮只测本机弹窗。")}</div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <span class="modal-desc">${tHtml("Telegram 机器人通知（所有账号实时汇总）")}</span>
+          <button id="modal-test-telegram-btn" class="btn mini-test-btn" type="button" ${saving || modal.telegramTesting ? "disabled" : ""}>${modal.telegramTesting ? t("发送中...") : t("测试 Telegram")}</button>
+        </div>
+        <label class="setting-row" for="modal-telegram-notify-checkbox">
+          <span class="setting-label">${tHtml("启用 Telegram 机器人通知")}</span>
+          <input id="modal-telegram-notify-checkbox" class="setting-checkbox" type="checkbox" ${modal.telegramNotifyEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+        </label>
+        <div class="bridge-grid">
+          <div>
+            <label class="bridge-sub-label" for="modal-telegram-token-input">${tHtml("Bot Token（@BotFather 获取）")}</label>
+            <input id="modal-telegram-token-input" class="modal-input" type="password" autocomplete="off" placeholder="123456:ABC..." value="${escapeHtml(modal.telegramBotToken)}" ${saving ? "disabled" : ""} />
+          </div>
+          <div>
+            <label class="bridge-sub-label" for="modal-telegram-chat-ids-input">${tHtml("Chat ID（多个用逗号分隔）")}</label>
+            <input id="modal-telegram-chat-ids-input" class="modal-input" type="text" placeholder="123456789 或 -1001234567890" value="${escapeHtml(modal.telegramChatIds)}" ${saving ? "disabled" : ""} />
+          </div>
+        </div>
+        <div class="bridge-grid">
+          <div>
+            <label class="bridge-sub-label" for="modal-telegram-api-base-input">${tHtml("API 地址（可选，默认 https://api.telegram.org）")}</label>
+            <input id="modal-telegram-api-base-input" class="modal-input" type="text" placeholder="https://api.telegram.org" value="${escapeHtml(modal.telegramApiBase)}" ${saving ? "disabled" : ""} />
+          </div>
+          <div>
+            <label class="bridge-sub-label" for="modal-telegram-proxy-input">${tHtml("代理地址（可选，HTTP；留空=直连）")}</label>
+            <input id="modal-telegram-proxy-input" class="modal-input" type="text" placeholder="http://127.0.0.1:7890" value="${escapeHtml(modal.telegramProxyUrl)}" ${saving ? "disabled" : ""} />
+          </div>
+        </div>
+        <label class="setting-row" for="modal-telegram-preview-checkbox">
+          <span class="setting-label">${tHtml("在 Telegram 消息中包含回复内容预览")}</span>
+          <input id="modal-telegram-preview-checkbox" class="setting-checkbox" type="checkbox" ${modal.telegramIncludePreview ? "checked" : ""} ${saving ? "disabled" : ""} />
+        </label>
+        <div class="modal-hint">${tHtml("API 地址填 Bot API 地址，不要填 Telegram 网页地址；代理留空即可，只有确实有 HTTP 代理时才填。先在 Telegram 给机器人发一条消息，再把 Chat ID 填到这里。")}</div>
+        <div class="modal-hint">${tHtml("每条消息都会以「我是 账号名」开头，后面是这次回复/动作的内容；群聊会带群名。")}</div>
+        <div style="margin-top:8px;">
+          <span class="bridge-sub-label">${tHtml("选择转发到 Telegram 的账号（勾选=转发；只影响 TG，不影响本机弹窗）")}</span>
+          <div style="display:flex; flex-direction:column; gap:2px; max-height:220px; overflow:auto; margin-top:4px;">
+            ${telegramAccountGroups.map((group) => `
+              <div class="modal-hint" style="font-weight:600; margin:6px 0 2px;">${escapeHtml(group.label)}（${group.accounts.length}）</div>
+              ${group.accounts.map((account) => {
+                const key = `${account.providerId}:${account.uuid}`;
+                const muted = modal.kind === "settings" && modal.telegramMutedAccounts.includes(key);
+                const forwarded = !muted;
+                return `<label class="setting-row" style="margin:0; padding:4px 0; border:0;">
+                  <span class="setting-label">${escapeHtml(account.alias)}</span>
+                  <input type="checkbox" class="setting-checkbox" data-telegram-forward="${escapeHtml(key)}" ${forwarded ? "checked" : ""} ${saving ? "disabled" : ""} />
+                </label>`;
+              }).join("")}
+            `).join("")}
+          </div>
+          <div class="modal-hint">${tHtml("默认全部转发；取消勾选即不转发到 Telegram（本机弹窗不受影响）。")}</div>
+        </div>
+        ${modal.telegramBotToken.trim() && modal.telegramChatIds.trim() && !modal.telegramNotifyEnabled ? `<div class="modal-hint error-hint">已填写 Token 和 Chat ID，但还没有勾选「启用 Telegram 机器人通知」，保存后不会转发。</div>` : ""}
+        ${modal.telegramMessage ? `<div class="modal-hint ok-hint">${escapeHtml(modal.telegramMessage)}</div>` : ""}
+        ${modal.telegramError ? `<div class="modal-hint error-hint">${escapeHtml(tBackend(modal.telegramError))}</div>` : ""}
       </div>
     `;
 
@@ -15863,6 +15982,10 @@ function render(): void {
     "modal-sync-interval-input",
     "modal-bridge-port-input",
     "modal-bridge-steps-input",
+    "modal-telegram-token-input",
+    "modal-telegram-chat-ids-input",
+    "modal-telegram-api-base-input",
+    "modal-telegram-proxy-input",
     "modal-im-name-input",
     "modal-im-whitelist-input",
     "modal-im-wx-url-input",
@@ -19685,6 +19808,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       replySoundCustomDataUrl: state.settings.replySoundCustomDataUrl ?? null,
       clearReplySoundCustom: false,
       notifyOnlyWhenBackground: Boolean(state.settings.notifyOnlyWhenBackground),
+      telegramNotifyEnabled: Boolean(state.settings.telegramNotifyEnabled),
+      telegramBotToken: state.settings.telegramBotToken ?? "",
+      telegramChatIds: state.settings.telegramChatIds ?? "",
+      telegramApiBase: state.settings.telegramApiBase ?? "",
+      telegramProxyUrl: state.settings.telegramProxyUrl ?? "",
+      telegramIncludePreview: state.settings.telegramIncludePreview ?? true,
+      telegramMutedAccounts: [...(state.settings.telegramMutedAccounts ?? [])],
+      telegramTesting: false,
+      telegramMessage: null,
+      telegramError: null,
       bridgeEnabled: Boolean(bridgeCfg?.enabled),
       bridgePort: bridgeCfg?.port && bridgeCfg.port >= 1024 ? bridgeCfg.port : 17865,
       bridgeMaxSteps: bridgeCfg?.maxAgentSteps && bridgeCfg.maxAgentSteps >= 1 ? bridgeCfg.maxAgentSteps : 12,
@@ -23804,6 +23937,81 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.notifyOnlyWhenBackground = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
+  document.querySelector<HTMLInputElement>("#modal-telegram-notify-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.telegramNotifyEnabled = (ev.currentTarget as HTMLInputElement).checked;
+      modal.telegramMessage = null;
+      modal.telegramError = null;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-telegram-token-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      modal.telegramBotToken = (ev.currentTarget as HTMLInputElement).value;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-telegram-chat-ids-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      modal.telegramChatIds = (ev.currentTarget as HTMLInputElement).value;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-telegram-api-base-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      modal.telegramApiBase = (ev.currentTarget as HTMLInputElement).value;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-telegram-proxy-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      modal.telegramProxyUrl = (ev.currentTarget as HTMLInputElement).value;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-telegram-preview-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.telegramIncludePreview = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-telegram-forward]").forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      if (modal.kind !== "settings") return;
+      const key = checkbox.dataset.telegramForward ?? "";
+      if (!key) return;
+      const next = new Set(modal.telegramMutedAccounts);
+      if (checkbox.checked) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      modal.telegramMutedAccounts = Array.from(next);
+    });
+  });
+  document.querySelector("#modal-test-telegram-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "settings" || currentModal.saving || currentModal.telegramTesting) return;
+    currentModal.telegramTesting = true;
+    currentModal.telegramMessage = null;
+    currentModal.telegramError = null;
+    render();
+    try {
+      await invoke("test_telegram_notification", {
+        botToken: currentModal.telegramBotToken.trim(),
+        chatIds: currentModal.telegramChatIds.trim(),
+        apiBase: currentModal.telegramApiBase.trim(),
+        proxyUrl: currentModal.telegramProxyUrl.trim(),
+        includePreview: currentModal.telegramIncludePreview,
+      });
+      if (modal === currentModal) {
+        currentModal.telegramMessage = t("Telegram 测试消息已发送");
+      }
+    } catch (err) {
+      if (modal === currentModal) {
+        currentModal.telegramError = String(err);
+      }
+    } finally {
+      if (modal === currentModal) {
+        currentModal.telegramTesting = false;
+        render();
+      }
+    }
+  });
   document.querySelector("#modal-test-notify-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "settings" || currentModal.saving) return;
@@ -25934,6 +26142,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             : currentModal.replySoundCustomDataUrl,
           clearReplySoundCustom: currentModal.clearReplySoundCustom,
           notifyOnlyWhenBackground: currentModal.notifyOnlyWhenBackground,
+          telegramNotifyEnabled: currentModal.telegramNotifyEnabled,
+          telegramBotToken: currentModal.telegramBotToken,
+          telegramChatIds: currentModal.telegramChatIds,
+          telegramApiBase: currentModal.telegramApiBase,
+          telegramProxyUrl: currentModal.telegramProxyUrl,
+          telegramIncludePreview: currentModal.telegramIncludePreview,
+          telegramMutedAccounts: currentModal.telegramMutedAccounts,
           downloadDirectory: !isMobilePlatform(state.platform) &&
             currentModal.downloadDirectory !== (snapshot?.settings.downloadDirectory ?? "")
             ? currentModal.downloadDirectory

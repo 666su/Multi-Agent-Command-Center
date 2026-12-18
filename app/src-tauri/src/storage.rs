@@ -776,6 +776,20 @@ pub struct AppSettings {
   #[serde(default)]
   pub notify_only_when_background: bool,
   #[serde(default)]
+  pub telegram_notify_enabled: bool,
+  #[serde(default)]
+  pub telegram_bot_token: String,
+  #[serde(default)]
+  pub telegram_chat_ids: String,
+  #[serde(default)]
+  pub telegram_api_base: String,
+  #[serde(default)]
+  pub telegram_proxy_url: String,
+  #[serde(default = "default_true")]
+  pub telegram_include_preview: bool,
+  #[serde(default)]
+  pub telegram_muted_accounts: Vec<String>,
+  #[serde(default)]
   pub ai_note_access_enabled: bool,
   #[serde(default)]
   pub relay_proxy: RelayProxyConfig,
@@ -827,6 +841,13 @@ impl Default for AppSettings {
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
+      telegram_notify_enabled: false,
+      telegram_bot_token: String::new(),
+      telegram_chat_ids: String::new(),
+      telegram_api_base: String::new(),
+      telegram_proxy_url: String::new(),
+      telegram_include_preview: true,
+      telegram_muted_accounts: Vec::new(),
       ai_note_access_enabled: false,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
@@ -2359,6 +2380,61 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_bool())
     {
       settings.notify_only_when_background = bg_only;
+    }
+    if let Some(tg_enabled) = settings_obj
+      .get("telegramNotifyEnabled")
+      .or_else(|| settings_obj.get("telegram_notify_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.telegram_notify_enabled = tg_enabled;
+    }
+    if let Some(token) = settings_obj
+      .get("telegramBotToken")
+      .or_else(|| settings_obj.get("telegram_bot_token"))
+      .and_then(|v| v.as_str())
+    {
+      settings.telegram_bot_token = token.trim().chars().take(200).collect();
+    }
+    if let Some(chat_ids) = settings_obj
+      .get("telegramChatIds")
+      .or_else(|| settings_obj.get("telegram_chat_ids"))
+      .and_then(|v| v.as_str())
+    {
+      settings.telegram_chat_ids = chat_ids.trim().chars().take(500).collect();
+    }
+    if let Some(api_base) = settings_obj
+      .get("telegramApiBase")
+      .or_else(|| settings_obj.get("telegram_api_base"))
+      .and_then(|v| v.as_str())
+    {
+      settings.telegram_api_base = api_base.trim().chars().take(300).collect();
+    }
+    if let Some(proxy_url) = settings_obj
+      .get("telegramProxyUrl")
+      .or_else(|| settings_obj.get("telegram_proxy_url"))
+      .and_then(|v| v.as_str())
+    {
+      settings.telegram_proxy_url = proxy_url.trim().chars().take(300).collect();
+    }
+    if let Some(include_preview) = settings_obj
+      .get("telegramIncludePreview")
+      .or_else(|| settings_obj.get("telegram_include_preview"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.telegram_include_preview = include_preview;
+    }
+    if let Some(muted) = settings_obj
+      .get("telegramMutedAccounts")
+      .or_else(|| settings_obj.get("telegram_muted_accounts"))
+      .and_then(|v| v.as_array())
+    {
+      settings.telegram_muted_accounts = muted
+        .iter()
+        .filter_map(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect();
     }
     if let Some(ai_notes) = settings_obj
       .get("aiNoteAccessEnabled")

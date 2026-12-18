@@ -1180,15 +1180,6 @@ impl SessionManager {
             account_uuid.chars().take(6).collect()
           }
         });
-      let provider_label = resolve_provider(provider_id)
-        .map(|s| s.info.short_name)
-        .unwrap_or_else(|| {
-          if provider_id.is_external() {
-            "外部 Agent".to_string()
-          } else {
-            provider_id.as_str().to_string()
-          }
-        });
       let Some(chat) = locked.store.cue_direct_chats.iter_mut().find(|c| {
         c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == provider_id
           && c.account_uuid == account_uuid
@@ -1261,7 +1252,7 @@ impl SessionManager {
         let preview = Self::format_notification_preview(
           &msg.content, !msg.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
         );
-        Some((format!("{provider_label} · {display_alias}"), preview))
+        Some((format!("我是 {display_alias}"), preview, msg.content.clone()))
       } else {
         None
       };
@@ -1357,7 +1348,7 @@ impl SessionManager {
       (Self::snapshot_from_locked(&locked), notify_info)
     };
     self.emit_snapshot(app, &snap);
-    if let Some((title, body)) = notify_info {
+    if let Some((title, body, full_body)) = notify_info {
       self
         .notify_ai_reply(
           app,
@@ -1367,6 +1358,7 @@ impl SessionManager {
           Some(provider_id.as_str().to_string()),
           Some(account_uuid.to_string()),
           None,
+          Some(full_body),
         )
         .await;
     }

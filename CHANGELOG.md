@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.4 — 2026-12-18
+
+- 通知：新增 Telegram 机器人通知，支持 Bot Token / Chat ID / 可选 API 地址与 HTTP 代理；AI 回复以「我是 账号名」开头转发，群聊带群名；长消息自动拆成多条，不再截断。
+- 通知：可按平台分组逐账号选择是否转发到 Telegram；取消勾选只影响 TG，不影响本机弹窗；列表顺序跟随首页账号顺序（平台组按首页平台顺序，组内按首页当前排序）。
+- 后台轮询：Muse / Hark 账号在对话框未打开时也会检测新回复并通知。
+- 配置校验：拒绝把 Telegram 网页地址填成 Bot API 地址；只接受 http/https 代理；Token/Chat ID 已填但未启用时会提示。
+- 隐私：发布构建移除个人服务器地址、Bot 用户名/账号名等测试标识；Telegram Token/Chat ID 仅保存在本机设置，不随仓库或同步包上传。
+- 构建：Windows GNU 构建使用 `rlib` 规避 MinGW ld 导出上限；Android 构建保持 `staticlib` / `cdylib` / `rlib` 完整列表。
+- 发布：Windows 安装包、便携版与 Android arm64 APK 更新到 0.9.4。
+
 ## 0.9.3 — 2026-12-18
 
 - 桌面端与 Android：合并官方叠号 v0.9.3，新增 Gemini 原生协议、全量备份/恢复、诊断日志、匿名使用统计、桌面控制队列、启动兜底及多项协议稳定性修复。

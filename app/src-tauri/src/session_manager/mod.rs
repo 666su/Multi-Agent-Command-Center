@@ -1762,7 +1762,7 @@ impl SessionManager {
           continue;
         }
 
-        let targets: Vec<(AccountKey, String, String, String)> = {
+        let targets: Vec<(AccountKey, String, String)> = {
           let now = now_ms();
           let slow_tick = tick_idx % 6 == 0;
           let locked = mgr.inner.lock().await;
@@ -1794,21 +1794,13 @@ impl SessionManager {
             if acc.lightweight_chat {
               continue;
             }
-            let short_name = resolve_provider(&key.provider_id)
-              .map(|spec| spec.info.short_name)
-              .unwrap_or_else(|| key.provider_id.as_str().to_string());
-            out.push((
-              key.clone(),
-              entry.webview_label.clone(),
-              short_name,
-              acc.alias.clone(),
-            ));
+            out.push((key.clone(), entry.webview_label.clone(), acc.alias.clone()));
           }
           out
         };
 
         if !targets.is_empty() {
-          for (key, label, short_name, alias) in targets {
+          for (key, label, alias) in targets {
             let Some(wv) = app.get_webview(&label) else {
               continue;
             };
@@ -1830,10 +1822,11 @@ impl SessionManager {
               .notify_ai_reply(
                 &app,
                 "direct",
-                format!("{short_name} · {alias}"),
+                format!("我是 {alias}"),
                 snippet,
                 Some(key.provider_id.as_str().to_string()),
                 Some(key.uuid.clone()),
+                None,
                 None,
               )
               .await;
@@ -1842,6 +1835,399 @@ impl SessionManager {
 
         tick_idx = tick_idx.wrapping_add(1);
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+      }
+    });
+  }
+
+  /// Muse replies are produced in the cloud.  The webview notification watcher
+  /// cannot see them once a hidden account view has been suspended, so poll the
+  /// account's recent history in the background instead.  This keeps
+  /// notifications (and Telegram forwarding) working for every authenticated
+  /// Muse account, not only the dialog that happens to be open.
+  #[cfg(desktop)]
+  fn start_muse_reply_notify_watcher(self: &Arc<Self>, app: AppHandle) {
+    struct SeenState {
+      last_key: Option<String>,
+    }
+    let mgr = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let mut seen: HashMap<AccountKey, SeenState> = HashMap::new();
+      let mut startup_logged = false;
+      loop {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        let notify_enabled = {
+          let locked = mgr.inner.lock().await;
+          let settings = &locked.store.settings;
+          settings.reply_notification_enabled
+            || settings.reply_sound_enabled
+            || crate::telegram_notify::TelegramNotifyConfig::from_settings(settings).is_ready()
+        };
+        if !notify_enabled {
+          continue;
+        }
+
+        let accounts: Vec<(AccountKey, String, Option<Url>, Option<String>)> = {
+          let locked = mgr.inner.lock().await;
+          let mut out = Vec::new();
+          for account in &locked.store.accounts {
+            if !account.provider_id.is_muse() || account.auth_state != AuthState::Authenticated {
+              continue;
+            }
+            let key = AccountKey {
+              provider_id: account.provider_id.clone(),
+              uuid: account.uuid.clone(),
+            };
+            if locked
+              .in_flight_protocol_muse
+              .get(&base_account_key(&key))
+              .copied()
+              .unwrap_or(0)
+              > 0
+            {
+              continue;
+            }
+            let proxy_url = match Self::resolve_account_effective_proxy(&locked.store, account) {
+              Ok(proxy) => proxy,
+              Err(_) => continue,
+            };
+            let session_id = locked
+              .store
+              .cue_direct_chats
+              .iter()
+              .find(|chat| {
+                chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::muse()
+                  && chat.account_uuid == account.uuid
+              })
+              .and_then(|chat| chat.thread_url.as_deref())
+              .and_then(crate::protocol_muse::parse_muse_session_id_from_thread_url);
+            out.push((key, account.alias.clone(), proxy_url, session_id));
+          }
+          out
+        };
+        if !startup_logged {
+          crate::observability::log_event(
+            "INFO",
+            "notify",
+            &format!("Muse 后台通知轮询已启动，账号数={}", accounts.len()),
+          );
+          startup_logged = true;
+        }
+
+        let fetch_futures = accounts.into_iter().map(|(key, alias, proxy_url, session_id)| {
+          let mgr_fetch = Arc::clone(&mgr);
+          let app_fetch = app.clone();
+          async move {
+            let cookie_header = mgr_fetch
+              .read_protocol_cookie_header_for_key(&app_fetch, &key)
+              .await
+              .ok()?;
+            if cookie_header.trim().is_empty() {
+              return None;
+            }
+            let history = crate::protocol_muse::fetch_muse_recent_history(
+              proxy_url.as_ref(),
+              &cookie_header,
+              session_id.as_deref(),
+              12,
+            )
+            .await
+            .ok()?;
+            let summary = crate::protocol_muse::summarize_muse_history(&history);
+            Some((key, alias, summary))
+          }
+        });
+        let fetched = futures_util::future::join_all(fetch_futures).await;
+        for result in fetched {
+          let Some((key, alias, summary)) = result else {
+            continue;
+          };
+          if let Some(sid) = summary.session_id.as_deref() {
+            let mut locked = mgr.inner.lock().await;
+            if let Some(chat) = locked.store.cue_direct_chats.iter_mut().find(|chat| {
+              chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::muse()
+                && chat.account_uuid == key.uuid
+            }) {
+              if chat.thread_url.is_none() {
+                chat.thread_url =
+                  Some(crate::protocol_muse::format_muse_session_thread_url(sid));
+              }
+            }
+          }
+
+          if !seen.contains_key(&key) {
+            let connected_title = summary
+              .session_title
+              .as_deref()
+              .map(str::trim)
+              .filter(|value| !value.is_empty())
+              .map(|value| format!("（{value}）"))
+              .unwrap_or_default();
+            crate::observability::log_event(
+              "INFO",
+              "notify",
+              &format!("Muse 后台轮询已连接: {alias}{connected_title}"),
+            );
+            seen.insert(
+              key.clone(),
+              SeenState {
+                last_key: summary.latest_key.clone(),
+              },
+            );
+            continue;
+          }
+          let Some(latest_key) = summary.latest_key.clone() else {
+            if let Some(state) = seen.get_mut(&key) {
+              state.last_key = None;
+            }
+            continue;
+          };
+          let Some(state) = seen.get_mut(&key) else {
+            continue;
+          };
+          if state.last_key.as_deref() == Some(latest_key.as_str()) {
+            continue;
+          }
+          state.last_key = Some(latest_key);
+
+          // The app's own protocol direct-chat path already notifies for its
+          // replies.  If the latest history message is exactly what is stored
+          // there, mark it as seen instead of notifying twice.
+          let already_known = {
+            let locked = mgr.inner.lock().await;
+            locked
+              .store
+              .cue_direct_chats
+              .iter()
+              .find(|chat| {
+                chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::muse()
+                  && chat.account_uuid == key.uuid
+              })
+              .and_then(|chat| {
+                chat
+                  .messages
+                  .iter()
+                  .rev()
+                  .find(|message| {
+                    message.role == "assistant" && !message.content.trim().is_empty()
+                  })
+              })
+              .is_some_and(|message| {
+                let known = message.content.trim();
+                let latest = summary.latest_text.trim();
+                (known == latest || latest.contains(known) || known.contains(latest))
+                  && now_ms().saturating_sub(message.created_at_ms) < 10 * 60_000
+              })
+          };
+          if already_known {
+            continue;
+          }
+
+          let preview = Self::format_notification_preview(
+            &summary.latest_text,
+            false,
+            mgr.ui_english.load(Ordering::Relaxed),
+          );
+          crate::observability::log_event(
+            "INFO",
+            "notify",
+            &format!("Muse 后台检测到新回复: {alias}"),
+          );
+          mgr
+            .notify_ai_reply(
+              &app,
+              "direct",
+              format!("我是 {alias}"),
+              preview,
+              Some("muse".to_string()),
+              Some(key.uuid.clone()),
+              None,
+              Some(summary.latest_text.clone()),
+            )
+            .await;
+        }
+      }
+    });
+  }
+
+  /// Hark is also cloud-hosted.  Poll its main-conversation snapshot in the
+  /// background so replies are noticed even when the account view is closed.
+  #[cfg(desktop)]
+  fn start_hark_reply_notify_watcher(self: &Arc<Self>, app: AppHandle) {
+    let mgr = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let mut seen: HashMap<AccountKey, Option<String>> = HashMap::new();
+      let mut startup_logged = false;
+      loop {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        let notify_enabled = {
+          let locked = mgr.inner.lock().await;
+          let settings = &locked.store.settings;
+          settings.reply_notification_enabled
+            || settings.reply_sound_enabled
+            || crate::telegram_notify::TelegramNotifyConfig::from_settings(settings).is_ready()
+        };
+        if !notify_enabled {
+          continue;
+        }
+
+        let accounts: Vec<(AccountKey, String, Option<Url>, Option<String>, String)> = {
+          let locked = mgr.inner.lock().await;
+          let mut out = Vec::new();
+          for account in &locked.store.accounts {
+            if !account.provider_id.is_hark() || account.auth_state != AuthState::Authenticated {
+              continue;
+            }
+            let key = AccountKey {
+              provider_id: account.provider_id.clone(),
+              uuid: account.uuid.clone(),
+            };
+            let proxy_url = match Self::resolve_account_effective_proxy(&locked.store, account) {
+              Ok(proxy) => proxy,
+              Err(_) => continue,
+            };
+            let thread_url = locked
+              .store
+              .cue_direct_chats
+              .iter()
+              .find(|chat| {
+                chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::hark()
+                  && chat.account_uuid == account.uuid
+              })
+              .and_then(|chat| chat.thread_url.clone());
+            let timezone = account
+              .timezone
+              .clone()
+              .filter(|value| !value.trim().is_empty())
+              .unwrap_or_else(|| "UTC".to_string());
+            out.push((key, account.alias.clone(), proxy_url, thread_url, timezone));
+          }
+          out
+        };
+        if !startup_logged {
+          crate::observability::log_event(
+            "INFO",
+            "notify",
+            &format!("Hark 后台通知轮询已启动，账号数={}", accounts.len()),
+          );
+          startup_logged = true;
+        }
+
+        let fetch_futures = accounts.into_iter().map(
+          |(key, alias, proxy_url, thread_url, timezone)| {
+            let mgr_fetch = Arc::clone(&mgr);
+            let app_fetch = app.clone();
+            async move {
+              let cookie_header = mgr_fetch
+                .read_protocol_cookie_header_for_key(&app_fetch, &key)
+                .await
+                .ok()?;
+              if cookie_header.trim().is_empty() {
+                return None;
+              }
+              let summary = crate::protocol_hark::fetch_hark_recent_summary(
+                proxy_url.as_ref(),
+                &cookie_header,
+                &timezone,
+                thread_url.as_deref(),
+              )
+              .await
+              .ok()?;
+              Some((key, alias, summary))
+            }
+          },
+        );
+        let fetched = futures_util::future::join_all(fetch_futures).await;
+        for result in fetched {
+          let Some((key, alias, summary)) = result else {
+            continue;
+          };
+          if let Some(cid) = summary.conversation_id.as_deref() {
+            let mut locked = mgr.inner.lock().await;
+            if let Some(chat) = locked.store.cue_direct_chats.iter_mut().find(|chat| {
+              chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::hark()
+                && chat.account_uuid == key.uuid
+            }) {
+              if chat.thread_url.is_none() {
+                chat.thread_url = Some(format!("https://app.hark.com/chat/{cid}"));
+              }
+            }
+          }
+
+          if !seen.contains_key(&key) {
+            crate::observability::log_event(
+              "INFO",
+              "notify",
+              &format!("Hark 后台轮询已连接: {alias}"),
+            );
+            seen.insert(key.clone(), summary.latest_key.clone());
+            continue;
+          }
+          let Some(latest_key) = summary.latest_key.clone() else {
+            if let Some(state) = seen.get_mut(&key) {
+              *state = None;
+            }
+            continue;
+          };
+          if seen.get(&key).and_then(|value| value.as_deref()) == Some(latest_key.as_str()) {
+            continue;
+          }
+          if let Some(state) = seen.get_mut(&key) {
+            *state = Some(latest_key);
+          }
+
+          let already_known = {
+            let locked = mgr.inner.lock().await;
+            locked
+              .store
+              .cue_direct_chats
+              .iter()
+              .find(|chat| {
+                chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &ProviderId::hark()
+                  && chat.account_uuid == key.uuid
+              })
+              .and_then(|chat| {
+                chat
+                  .messages
+                  .iter()
+                  .rev()
+                  .find(|message| {
+                    message.role == "assistant" && !message.content.trim().is_empty()
+                  })
+              })
+              .is_some_and(|message| {
+                let known = message.content.trim();
+                let latest = summary.latest_text.trim();
+                (known == latest || latest.contains(known) || known.contains(latest))
+                  && now_ms().saturating_sub(message.created_at_ms) < 10 * 60_000
+              })
+          };
+          if already_known {
+            continue;
+          }
+
+          let preview = Self::format_notification_preview(
+            &summary.latest_text,
+            false,
+            mgr.ui_english.load(Ordering::Relaxed),
+          );
+          crate::observability::log_event(
+            "INFO",
+            "notify",
+            &format!("Hark 后台检测到新回复: {alias}"),
+          );
+          mgr
+            .notify_ai_reply(
+              &app,
+              "direct",
+              format!("我是 {alias}"),
+              preview,
+              Some("hark".to_string()),
+              Some(key.uuid.clone()),
+              None,
+              Some(summary.latest_text.clone()),
+            )
+            .await;
+        }
       }
     });
   }
@@ -1919,8 +2305,16 @@ impl SessionManager {
     provider_id: Option<String>,
     account_uuid: Option<String>,
     group_id: Option<String>,
+    telegram_body: Option<String>,
   ) {
-    let (show_popup, play_sound, only_when_background, is_same_chat) = {
+    let (
+      show_popup,
+      play_sound,
+      only_when_background,
+      is_same_chat,
+      telegram_config,
+      telegram_muted,
+    ) = {
       let locked = self.inner.lock().await;
       let settings = &locked.store.settings;
       let same_chat = match kind {
@@ -1937,15 +2331,25 @@ impl SessionManager {
         }
         _ => false,
       };
+      let telegram_muted = match (provider_id.as_deref(), account_uuid.as_deref()) {
+        (Some(pid), Some(uuid)) => settings
+          .telegram_muted_accounts
+          .iter()
+          .any(|value| value == &format!("{pid}:{uuid}")),
+        _ => false,
+      };
       (
         settings.reply_notification_enabled,
         settings.reply_sound_enabled,
         settings.notify_only_when_background,
         same_chat,
+        crate::telegram_notify::TelegramNotifyConfig::from_settings(settings),
+        telegram_muted,
       )
     };
 
-    if !show_popup && !play_sound {
+    let telegram_enabled = telegram_config.is_ready() && !telegram_muted;
+    if !show_popup && !play_sound && !telegram_enabled {
       return;
     }
     if only_when_background
@@ -1961,6 +2365,8 @@ impl SessionManager {
     #[cfg(not(desktop))]
     let window_focused = false;
 
+    let telegram_title = title.clone();
+    let telegram_full_body = telegram_body.unwrap_or_else(|| body.clone());
     let payload = AiReplyNotificationPayload {
       kind: kind.to_string(),
       title: title.clone(),
@@ -2000,6 +2406,32 @@ impl SessionManager {
         Self::send_system_notification(&app_h, notif_id, &title_owned, &body_owned);
       });
     }
+
+    if telegram_enabled {
+      let config = telegram_config;
+      let kind = kind.to_string();
+      let log_title = telegram_title.clone();
+      tokio::spawn(async move {
+        match crate::telegram_notify::send_reply_notification(
+          &config,
+          &kind,
+          &telegram_title,
+          &telegram_full_body,
+        )
+        .await
+        {
+          Ok(()) => crate::observability::log_event(
+            "INFO",
+            "telegram",
+            &format!("已发送 Telegram 通知: {log_title}"),
+          ),
+          Err(err) => {
+            crate::observability::log_event("WARN", "telegram", &err);
+            eprintln!("[telegram-notify] {err}");
+          }
+        }
+      });
+    }
   }
 
   fn clear_account_health_alert(&self, key: &AccountKey, alert_kind: &str) {
@@ -2029,11 +2461,12 @@ impl SessionManager {
       .notify_ai_reply(
         app,
         "alert",
-        format!("{provider_label} · {alias}"),
-        message.to_string(),
+        format!("我是 {alias}"),
+        format!("{provider_label}：{message}"),
         Some(key.provider_id.as_str().to_string()),
         Some(key.uuid.clone()),
         None,
+        Some(message.to_string()),
       )
       .await;
   }
@@ -2823,6 +3256,8 @@ impl SessionManager {
         }
       }
       self.start_webview_reply_notify_watcher(app.clone());
+      self.start_muse_reply_notify_watcher(app.clone());
+      self.start_hark_reply_notify_watcher(app.clone());
     }
 
     #[cfg(mobile)]

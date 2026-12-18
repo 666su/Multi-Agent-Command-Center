@@ -335,6 +335,13 @@ export interface AppSettings {
   replySoundCustomName?: string | null;
   replySoundCustomDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
+  telegramNotifyEnabled?: boolean;
+  telegramBotToken?: string;
+  telegramChatIds?: string;
+  telegramApiBase?: string;
+  telegramProxyUrl?: string;
+  telegramIncludePreview?: boolean;
+  telegramMutedAccounts?: string[];
   aiNoteAccessEnabled?: boolean;
   relayProxy?: RelayProxyConfig;
   webdav?: WebDavConfig;

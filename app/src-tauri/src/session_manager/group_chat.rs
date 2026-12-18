@@ -3216,7 +3216,11 @@ impl SessionManager {
             ).to_string()
           });
         let status = self.notification_text("（待确认）", " (approval required)");
-        Some((format!("{group_name} · {}{status}", m.sender_name), body))
+        Some((
+          format!("我是 {}（{group_name}）{status}", m.sender_name),
+          body.clone(),
+          body,
+        ))
       } else if prev_status != GroupReplyStatus::Done
         && status == GroupReplyStatus::Done
         && m.role == "assistant"
@@ -3225,7 +3229,11 @@ impl SessionManager {
         let preview = Self::format_notification_preview(
           &m.content, !m.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
         );
-        Some((format!("{group_name} · {}", m.sender_name), preview))
+        Some((
+          format!("我是 {}（{group_name}）", m.sender_name),
+          preview,
+          m.content.clone(),
+        ))
       } else {
         None
       };
@@ -3269,7 +3277,7 @@ impl SessionManager {
 
     if let Some(snap) = snap_opt {
       self.emit_snapshot(app, &snap);
-      if let Some((title, body)) = notify_info {
+      if let Some((title, body, full_body)) = notify_info {
         self
           .notify_ai_reply(
             app,
@@ -3279,6 +3287,7 @@ impl SessionManager {
             None,
             None,
             Some(group_id.to_string()),
+            Some(full_body),
           )
           .await;
       }

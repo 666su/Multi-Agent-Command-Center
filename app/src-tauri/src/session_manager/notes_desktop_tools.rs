@@ -2952,6 +2952,13 @@ impl SessionManager {
     reply_sound_custom_data_url: Option<String>,
     clear_reply_sound_custom: Option<bool>,
     notify_only_when_background: Option<bool>,
+    telegram_notify_enabled: Option<bool>,
+    telegram_bot_token: Option<String>,
+    telegram_chat_ids: Option<String>,
+    telegram_api_base: Option<String>,
+    telegram_proxy_url: Option<String>,
+    telegram_include_preview: Option<bool>,
+    telegram_muted_accounts: Option<Vec<String>>,
     download_directory: Option<String>,
     translation_engine: Option<String>,
     translation_target_lang: Option<String>,
@@ -3070,6 +3077,40 @@ impl SessionManager {
       };
       let next_notify_bg_only =
         notify_only_when_background.unwrap_or(previous.notify_only_when_background);
+      let next_tg_enabled =
+        telegram_notify_enabled.unwrap_or(previous.telegram_notify_enabled);
+      let next_tg_token = telegram_bot_token
+        .map(|value| value.trim().chars().take(200).collect::<String>())
+        .unwrap_or_else(|| previous.telegram_bot_token.clone());
+      let next_tg_chat_ids = telegram_chat_ids
+        .map(|value| value.trim().chars().take(500).collect::<String>())
+        .unwrap_or_else(|| previous.telegram_chat_ids.clone());
+      let next_tg_api_base = telegram_api_base
+        .map(|value| value.trim().chars().take(300).collect::<String>())
+        .unwrap_or_else(|| previous.telegram_api_base.clone());
+      let next_tg_proxy_url = telegram_proxy_url
+        .map(|value| value.trim().chars().take(300).collect::<String>())
+        .unwrap_or_else(|| previous.telegram_proxy_url.clone());
+      let next_tg_include_preview =
+        telegram_include_preview.unwrap_or(previous.telegram_include_preview);
+      let next_tg_muted_accounts = telegram_muted_accounts
+        .map(|values| {
+          let mut seen = HashSet::new();
+          values
+            .into_iter()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+            .take(200)
+            .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|| previous.telegram_muted_accounts.clone());
+      crate::telegram_notify::validate_api_base(&next_tg_api_base)?;
+      crate::telegram_notify::validate_proxy_url(&next_tg_proxy_url)?;
+      if next_tg_enabled
+        && (next_tg_token.is_empty() || next_tg_chat_ids.is_empty())
+      {
+        return Err("启用 Telegram 通知前请填写 Bot Token 和 Chat ID".to_string());
+      }
       if let Some(eng) = translation_engine
         .as_deref()
         .map(str::trim)
@@ -3116,6 +3157,13 @@ impl SessionManager {
       locked.store.settings.reply_sound_custom_name = next_custom_name;
       locked.store.settings.reply_sound_custom_data_url = next_custom_data;
       locked.store.settings.notify_only_when_background = next_notify_bg_only;
+      locked.store.settings.telegram_notify_enabled = next_tg_enabled;
+      locked.store.settings.telegram_bot_token = next_tg_token;
+      locked.store.settings.telegram_chat_ids = next_tg_chat_ids;
+      locked.store.settings.telegram_api_base = next_tg_api_base;
+      locked.store.settings.telegram_proxy_url = next_tg_proxy_url;
+      locked.store.settings.telegram_include_preview = next_tg_include_preview;
+      locked.store.settings.telegram_muted_accounts = next_tg_muted_accounts;
       #[cfg(desktop)]
       if let Some(directory) = download_directory {
         locked.store.settings.download_directory = directory;
