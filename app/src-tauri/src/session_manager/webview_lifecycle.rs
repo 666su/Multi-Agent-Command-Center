@@ -2423,7 +2423,7 @@ impl SessionManager {
       let app = app.clone();
       let key = key.clone();
       tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(45)).await;
         mgr.fail_initial_proxy_load(
           &app,
           key,
