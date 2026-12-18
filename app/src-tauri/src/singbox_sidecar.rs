@@ -2192,27 +2192,32 @@ mod desktop_runtime {
       }
     }
 
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let target_triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-      "aarch64-apple-darwin"
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-      "x86_64-apple-darwin"
-    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-      "x86_64-pc-windows-msvc"
-    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-      "aarch64-pc-windows-msvc"
-    } else {
-      ""
-    };
-    if !target_triple.is_empty() {
-      let dev_name = if cfg!(windows) {
-        format!("sing-box-{target_triple}.exe")
+    // Development-only fallback: release builds resolve the sidecar next to
+    // the executable, so the build machine's manifest path must not be baked in.
+    #[cfg(debug_assertions)]
+    {
+      let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+      let target_triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+      } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "x86_64-apple-darwin"
+      } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "x86_64-pc-windows-msvc"
+      } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        "aarch64-pc-windows-msvc"
       } else {
-        format!("sing-box-{target_triple}")
+        ""
       };
-      let dev_path = manifest_dir.join("binaries").join(&dev_name);
-      if dev_path.is_file() {
-        return Ok(dev_path);
+      if !target_triple.is_empty() {
+        let dev_name = if cfg!(windows) {
+          format!("sing-box-{target_triple}.exe")
+        } else {
+          format!("sing-box-{target_triple}")
+        };
+        let dev_path = manifest_dir.join("binaries").join(&dev_name);
+        if dev_path.is_file() {
+          return Ok(dev_path);
+        }
       }
     }
 
