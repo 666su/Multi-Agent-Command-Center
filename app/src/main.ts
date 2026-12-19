@@ -575,6 +575,7 @@ type ModalMode =
       isolateSameProxyKeepAlive: boolean;
       maxWarmDesktopViews: number;
       idleReclaimMins: number;
+      warmKeepAliveAccounts: string[];
       silentSyncIntervalMins: number;
       enableProtocolTransport: boolean;
       uiZoomPercent: number;
@@ -8476,6 +8477,58 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ? requestedTab
       : "general";
 
+    const homepageOrderedAccounts = getHomepageOrderedAccounts(state);
+    const homepageProviderMap = new Map(
+      state.providers.map((provider) => [provider.id, provider])
+    );
+    const homepageProviderOrder = new Map(
+      state.providers.map((provider, index) => [provider.id, index])
+    );
+    const homepageGroups = new Map<string, AccountRecord[]>();
+    for (const account of homepageOrderedAccounts) {
+      const group = homepageGroups.get(account.providerId);
+      if (group) {
+        group.push(account);
+      } else {
+        homepageGroups.set(account.providerId, [account]);
+      }
+    }
+    const homepageAccountGroups = Array.from(homepageGroups.entries())
+      .map(([providerId, accounts]) => ({
+        providerId,
+        label:
+          localizeProviderShortName(homepageProviderMap.get(providerId)) || providerId,
+        accounts,
+      }))
+      .sort((a, b) => {
+        const ai = homepageProviderOrder.get(a.providerId) ?? Number.MAX_SAFE_INTEGER;
+        const bi = homepageProviderOrder.get(b.providerId) ?? Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+        return a.label.localeCompare(b.label);
+      });
+
+    const warmAccountGroups = homepageAccountGroups
+      .map((group) => ({
+        ...group,
+        accounts: group.accounts.filter(
+          (account) =>
+            (account.providerId === "muse" || account.providerId === "hark") &&
+            !account.lightweightChat
+        ),
+      }))
+      .filter((group) => group.accounts.length > 0);
+    const warmSelectableKeys = new Set(
+      warmAccountGroups.flatMap((group) =>
+        group.accounts.map((account) => `${account.providerId}:${account.uuid}`)
+      )
+    );
+    const warmKeepAliveSelected =
+      modal.kind === "settings" ? modal.warmKeepAliveAccounts : [];
+    const warmKeepAliveCount = warmKeepAliveSelected.filter((key) =>
+      warmSelectableKeys.has(key)
+    ).length;
+    const warmLimit = Math.max(2, Math.min(24, Number(modal.maxWarmDesktopViews) || 10));
+
     const generalTabHtml = `
       <label class="setting-row" for="modal-language-select">
         <span class="setting-label">${tHtml("界面语言")}</span>
@@ -8663,6 +8716,26 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
       <div class="setting-field">
         <div class="setting-field-head">
+          <span class="modal-desc">${tHtml("自定义保活账号")}</span>
+        </div>
+        <div class="modal-hint">${tHtml("勾选后只自动保活这些账号；不勾选则按上面的上限自动保活最近使用的账号。已选 {0} 个，上限 {1} 个。", `<span id="warm-keepalive-count">${warmKeepAliveCount}</span>`, warmLimit)}</div>
+        <div style="display:flex; flex-direction:column; gap:2px; max-height:220px; overflow:auto; margin-top:4px;">
+          ${warmAccountGroups.map((group) => `
+            <div class="modal-hint" style="font-weight:600; margin:6px 0 2px;">${escapeHtml(group.label)}（${group.accounts.length}）</div>
+            ${group.accounts.map((account) => {
+              const key = `${account.providerId}:${account.uuid}`;
+              const kept = modal.kind === "settings" && modal.warmKeepAliveAccounts.includes(key);
+              return `<label class="setting-row" style="margin:0; padding:4px 0; border:0;">
+                <span class="setting-label">${escapeHtml(account.alias)}</span>
+                <input type="checkbox" class="setting-checkbox" data-warm-keepalive="${escapeHtml(key)}" ${kept ? "checked" : ""} ${saving ? "disabled" : ""} />
+              </label>`;
+            }).join("")}
+          `).join("")}
+        </div>
+        <div id="warm-keepalive-warning" class="modal-hint error-hint" style="display:${warmKeepAliveCount > warmLimit ? "block" : "none"};">${tHtml("已选账号超过上限；超出部分不会自动保活，请减少勾选或调大上面的上限。")}</div>
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
           <label class="modal-desc" for="modal-idle-reclaim-input">${tHtml("后台空闲自动回收（分钟）")}</label>
         </div>
         <input id="modal-idle-reclaim-input" class="modal-input" type="number" min="0" max="180" step="1" value="${escapeHtml(String(modal.idleReclaimMins))}" ${saving ? "disabled" : ""} />
@@ -8710,36 +8783,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
       ` : ""}
     `;
-
-    const telegramOrderedAccounts = getHomepageOrderedAccounts(state);
-    const telegramProviderMap = new Map(
-      state.providers.map((provider) => [provider.id, provider])
-    );
-    const telegramProviderOrder = new Map(
-      state.providers.map((provider, index) => [provider.id, index])
-    );
-    const telegramGroups = new Map<string, AccountRecord[]>();
-    for (const account of telegramOrderedAccounts) {
-      const group = telegramGroups.get(account.providerId);
-      if (group) {
-        group.push(account);
-      } else {
-        telegramGroups.set(account.providerId, [account]);
-      }
-    }
-    const telegramAccountGroups = Array.from(telegramGroups.entries())
-      .map(([providerId, accounts]) => ({
-        providerId,
-        label:
-          localizeProviderShortName(telegramProviderMap.get(providerId)) || providerId,
-        accounts,
-      }))
-      .sort((a, b) => {
-        const ai = telegramProviderOrder.get(a.providerId) ?? Number.MAX_SAFE_INTEGER;
-        const bi = telegramProviderOrder.get(b.providerId) ?? Number.MAX_SAFE_INTEGER;
-        if (ai !== bi) return ai - bi;
-        return a.label.localeCompare(b.label);
-      });
 
     const notificationsTabHtml = `
       <div class="setting-field">
@@ -8837,7 +8880,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div style="margin-top:8px;">
           <span class="bridge-sub-label">${tHtml("选择转发到 Telegram 的账号（勾选=转发；只影响 TG，不影响本机弹窗）")}</span>
           <div style="display:flex; flex-direction:column; gap:2px; max-height:220px; overflow:auto; margin-top:4px;">
-            ${telegramAccountGroups.map((group) => `
+            ${homepageAccountGroups.map((group) => `
               <div class="modal-hint" style="font-weight:600; margin:6px 0 2px;">${escapeHtml(group.label)}（${group.accounts.length}）</div>
               ${group.accounts.map((account) => {
                 const key = `${account.providerId}:${account.uuid}`;
@@ -16860,6 +16903,19 @@ function bindGroupMessageRegionEvents(
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  const updateWarmKeepAliveHint = () => {
+    if (modal.kind !== "settings") return;
+    const count = document.querySelectorAll<HTMLInputElement>(
+      "[data-warm-keepalive]:checked"
+    ).length;
+    const countEl = document.querySelector("#warm-keepalive-count");
+    if (countEl) countEl.textContent = String(count);
+    const warningEl = document.querySelector<HTMLElement>("#warm-keepalive-warning");
+    if (warningEl) {
+      const limit = Math.max(2, Math.min(24, Number(modal.maxWarmDesktopViews) || 10));
+      warningEl.style.display = count > limit ? "block" : "none";
+    }
+  };
   const openAccountModal = async () => {
     if (modal.kind !== "none") return;
     const acct = snapshot?.cloudAccount;
@@ -19796,6 +19852,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
       idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
+      warmKeepAliveAccounts: [...(state.settings.warmKeepAliveAccounts ?? [])],
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
       enableProtocolTransport: state.settings.enableProtocolTransport ?? true,
       uiZoomPercent: clampUiZoomPercent(state.settings.uiZoomPercent),
@@ -23983,6 +24040,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.telegramMutedAccounts = Array.from(next);
     });
   });
+  document.querySelectorAll<HTMLInputElement>("[data-warm-keepalive]").forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      if (modal.kind !== "settings") return;
+      const key = checkbox.dataset.warmKeepalive ?? "";
+      if (!key) return;
+      const next = new Set(modal.warmKeepAliveAccounts);
+      if (checkbox.checked) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      modal.warmKeepAliveAccounts = Array.from(next);
+      updateWarmKeepAliveHint();
+    });
+  });
   document.querySelector("#modal-test-telegram-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "settings" || currentModal.saving || currentModal.telegramTesting) return;
@@ -24174,6 +24246,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         ? Math.min(24, Math.max(2, parsed))
         : 10;
     }
+    updateWarmKeepAliveHint();
   });
 
   document.querySelectorAll<HTMLElement>("[data-max-warm-preset]").forEach((btn) => {
@@ -24185,6 +24258,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         : 10;
       const input = document.querySelector<HTMLInputElement>("#modal-max-warm-input");
       if (input) input.value = String(modal.maxWarmDesktopViews);
+      updateWarmKeepAliveHint();
     });
   });
 
@@ -26127,6 +26201,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
           idleReclaimMins: currentModal.idleReclaimMins,
+          warmKeepAliveAccounts: currentModal.warmKeepAliveAccounts,
           silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
           enableProtocolTransport: currentModal.enableProtocolTransport,
           uiZoomPercent: currentModal.uiZoomPercent,

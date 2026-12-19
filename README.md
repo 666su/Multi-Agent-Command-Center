@@ -19,14 +19,15 @@
 - **审批与安全**：默认人工审批；工作区白名单校验；下载防目录穿越；每任务独立子进程，不触碰你正在使用的 DSH GUI 会话。
 - **多端互通**：桌面端、手机端连接同一 VPS；任务、审批、产物共享。叠号 Android 版还支持用叠号原生的多端加密同步，把桌面端账号和登录态传给手机；账号原生网页的登录态保存在各自设备的隔离配置中，不上传 VPS。
 - **通知汇总**：设置 → 消息提醒 可配置 Telegram 机器人（Bot Token / Chat ID / 可选 API 地址与 HTTP 代理）；AI 回复以「我是 账号名」开头转发，长消息自动拆分；可按平台分组逐账号选择是否转发。Muse / Hark 支持后台轮询，即使对话框未打开也会通知。
+- **自定义保活**：设置 → 智能与保活 可按账号勾选要后台保活的账号；列表按平台分组、顺序跟随首页；未勾选的账号不再自动预热，已勾选的不会被空闲回收；全局保活窗口上限仍生效。后台轮询与通知不受影响。
 
 ## 下载
 
 | 客户端 | 文件 |
 | --- | --- |
-| Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.4-x64-setup.exe` |
-| Windows 便携版 | `release/MCC-Command-Center-0.9.4-x64-portable.exe` |
-| Android 叠号版（账号中心 + 指挥中心，arm64） | GitHub Releases：`Diehao-MCC-0.9.4-android-arm64-release.apk` |
+| Windows 桌面端（基于叠号代码） | `release/MCC-Command-Center-0.9.5-x64-setup.exe` |
+| Windows 便携版 | `release/MCC-Command-Center-0.9.5-x64-portable.exe` |
+| Android 叠号版（账号中心 + 指挥中心，arm64） | GitHub Releases：`Diehao-MCC-0.9.5-android-arm64-release.apk` |
 | Android 指挥中心轻量版 | `release/MCC-Command-Center.apk` |
 
 首次使用在桌面端「指挥中心」标签页填写服务器地址和配对令牌；手机端连点屏幕右上角三次填写同样的地址和令牌。服务器地址与令牌由你在自己的 VPS 上生成，不随仓库发布。
@@ -67,13 +68,13 @@ sudo bash deploy/install-vps.sh
 
 ### 2. 桌面端
 
-安装 `release/MCC-Command-Center-0.9.4-x64-setup.exe`。账号中心沿用叠号操作方式：左侧平台、中间账号、`+` 添加账号（独立代理/时区/Cookie，创建并打开）。0.9.1 起每个账号自动使用不同的浏览器指纹。顶部「指挥中心」标签页首次打开时填 VPS 地址与配对令牌。通知汇总在「设置 → 消息提醒」里配置。
+安装 `release/MCC-Command-Center-0.9.5-x64-setup.exe`。账号中心沿用叠号操作方式：左侧平台、中间账号、`+` 添加账号（独立代理/时区/Cookie，创建并打开）。0.9.1 起每个账号自动使用不同的浏览器指纹。顶部「指挥中心」标签页首次打开时填 VPS 地址与配对令牌。通知汇总在「设置 → 消息提醒」里配置；保活账号在「设置 → 智能与保活」里选择。
 
 ### 3. 手机端
 
 **只使用指挥中心**：安装 `release/MCC-Command-Center.apk`。连点右上角三次 → 填服务器地址与配对令牌 → 保存并重新加载。
 
-**手机上也要管理 AI 账号**：安装 GitHub Releases 里的 `Diehao-MCC-0.9.4-android-arm64-release.apk`（叠号 Android 版）。它在叠号移动端账号中心的基础上增加底部「指挥」标签：
+**手机上也要管理 AI 账号**：安装 GitHub Releases 里的 `Diehao-MCC-0.9.5-android-arm64-release.apk`（叠号 Android 版）。它在叠号移动端账号中心的基础上增加底部「指挥」标签：
 
 - 先用桌面端「多端加密同步」→「开启共享」二维码，手机端「我的 → 多端加密同步 → 扫码直接同步」把账号和 Cookie 传过去；
 - 底部「指挥」→ 连接设置 → 填控制面地址和配对令牌；
@@ -154,6 +155,7 @@ node --test tests/approval.e2e.test.js tests/cancel.e2e.test.js
 - 默认 `ask` 审批；`auto` 需在提交任务时显式选择，并写入审计。
 - 每任务独立 DSH 子进程，不连接/不终止用户正在使用的 GUI 会话。
 - Telegram Bot Token / Chat ID 仅保存在本机设置，不写入仓库或同步包；发布构建不包含个人账号名、服务器地址或 Bot 标识。
+- 保活账号选择仅保存在本机设置，不随仓库或同步包上传。
 
 ## 文档
 

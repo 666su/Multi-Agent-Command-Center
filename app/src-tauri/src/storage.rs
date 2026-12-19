@@ -757,6 +757,8 @@ pub struct AppSettings {
   pub max_warm_desktop_views: u8,
   #[serde(default = "default_idle_reclaim_mins")]
   pub idle_reclaim_mins: u16,
+  #[serde(default)]
+  pub warm_keep_alive_accounts: Vec<String>,
   #[serde(default = "default_silent_sync_interval_mins")]
   pub silent_sync_interval_mins: u16,
   #[serde(default = "default_true")]
@@ -832,6 +834,7 @@ impl Default for AppSettings {
       isolate_same_proxy_keep_alive: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
+      warm_keep_alive_accounts: Vec::new(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
       enable_protocol_transport: true,
       reply_notification_enabled: true,
@@ -2303,6 +2306,20 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_u64())
     {
       settings.idle_reclaim_mins = normalize_idle_reclaim_mins(reclaim_mins.min(u16::MAX as u64) as u16);
+    }
+    if let Some(keep_alive) = settings_obj
+      .get("warmKeepAliveAccounts")
+      .or_else(|| settings_obj.get("warm_keep_alive_accounts"))
+      .and_then(|v| v.as_array())
+    {
+      let mut seen = std::collections::HashSet::new();
+      settings.warm_keep_alive_accounts = keep_alive
+        .iter()
+        .filter_map(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && seen.insert(value.to_string()))
+        .map(str::to_string)
+        .collect();
     }
     if let Some(interval) = settings_obj
       .get("silentSyncIntervalMins")
@@ -4393,18 +4410,24 @@ mod tests {
     let (def_store, _) = migrate_from_value(empty_val).expect("migrate defaults");
     assert_eq!(def_store.settings.max_warm_desktop_views, 10);
     assert_eq!(def_store.settings.idle_reclaim_mins, 30);
+    assert!(def_store.settings.warm_keep_alive_accounts.is_empty());
 
     let low_val = json!({
       "version": STORE_VERSION,
       "accounts": [],
       "settings": {
         "maxWarmDesktopViews": 1,
-        "idleReclaimMins": 0
+        "idleReclaimMins": 0,
+        "warmKeepAliveAccounts": ["muse:abc", " muse:abc ", ""]
       }
     });
     let (low_store, _) = migrate_from_value(low_val).expect("migrate low");
     assert_eq!(low_store.settings.max_warm_desktop_views, 2);
     assert_eq!(low_store.settings.idle_reclaim_mins, 0);
+    assert_eq!(
+      low_store.settings.warm_keep_alive_accounts,
+      vec!["muse:abc".to_string()]
+    );
 
     let high_val = json!({
       "version": STORE_VERSION,

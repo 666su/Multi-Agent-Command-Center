@@ -3639,6 +3639,14 @@ impl SessionManager {
   ) {
     let target_group = Self::proxy_group_for_key(locked, keep_key);
     let needs_auth_members = Self::group_needs_auth_members(locked);
+    let keep_alive: HashSet<String> = locked
+      .store
+      .settings
+      .warm_keep_alive_accounts
+      .iter()
+      .map(|value| value.trim().to_string())
+      .filter(|value| !value.is_empty())
+      .collect();
     let victims: Vec<AccountKey> = locked
       .warm_pool
       .keys()
@@ -3648,6 +3656,7 @@ impl SessionManager {
           && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
           && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
           && !needs_auth_members.contains(*k)
+          && !keep_alive.contains(&format!("{}:{}", k.provider_id.as_str(), k.uuid))
       })
       .cloned()
       .collect();
@@ -3666,6 +3675,14 @@ impl SessionManager {
     max_len: usize,
   ) {
     let needs_auth_members = Self::group_needs_auth_members(locked);
+    let keep_alive: HashSet<String> = locked
+      .store
+      .settings
+      .warm_keep_alive_accounts
+      .iter()
+      .map(|value| value.trim().to_string())
+      .filter(|value| !value.is_empty())
+      .collect();
 
     while locked.warm_pool.len() > max_len {
       let victim_key = locked
@@ -3677,12 +3694,46 @@ impl SessionManager {
             && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
             && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
             && !needs_auth_members.contains(*k)
+            && !keep_alive.contains(&format!("{}:{}", k.provider_id.as_str(), k.uuid))
         })
         .min_by_key(|(_, entry)| (entry.last_used_ms, entry.view_instance_id))
         .map(|(k, _)| k.clone());
       let Some(victim) = victim_key else {
         break;
       };
+      if let Some(entry) = locked.warm_pool.remove(&victim) {
+        Self::close_warm_entry(app, entry);
+      }
+    }
+  }
+
+  #[cfg(desktop)]
+  fn evict_unselected_warm_entries(app: &AppHandle, locked: &mut InnerState) {
+    let keep_alive: HashSet<String> = locked
+      .store
+      .settings
+      .warm_keep_alive_accounts
+      .iter()
+      .map(|value| value.trim().to_string())
+      .filter(|value| !value.is_empty())
+      .collect();
+    if keep_alive.is_empty() {
+      return;
+    }
+    let needs_auth_members = Self::group_needs_auth_members(locked);
+    let victims: Vec<AccountKey> = locked
+      .warm_pool
+      .keys()
+      .filter(|k| {
+        !keep_alive.contains(&format!("{}:{}", k.provider_id.as_str(), k.uuid))
+          && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
+          && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
+          && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
+          && !needs_auth_members.contains(*k)
+      })
+      .cloned()
+      .collect();
+    for victim in victims {
       if let Some(entry) = locked.warm_pool.remove(&victim) {
         Self::close_warm_entry(app, entry);
       }
@@ -3704,6 +3755,14 @@ impl SessionManager {
       let max_warm = Self::effective_max_warm_views(&locked.store.settings);
       let isolate_same_proxy = locked.store.settings.isolate_same_proxy_keep_alive;
       let mut closed_any = false;
+      let keep_alive: HashSet<String> = locked
+        .store
+        .settings
+        .warm_keep_alive_accounts
+        .iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect();
 
       if isolate_same_proxy {
         let mut all_entries: Vec<(AccountKey, u64)> = locked
@@ -3715,6 +3774,7 @@ impl SessionManager {
               && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
               && !needs_auth_members.contains(*k)
+              && !keep_alive.contains(&format!("{}:{}", k.provider_id.as_str(), k.uuid))
           })
           .map(|(k, entry)| (k.clone(), entry.last_used_ms))
           .collect();
@@ -3763,6 +3823,7 @@ impl SessionManager {
               && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
               && !needs_auth_members.contains(*k)
+              && !keep_alive.contains(&format!("{}:{}", k.provider_id.as_str(), k.uuid))
           })
           .map(|(k, entry)| (k.clone(), entry.last_used_ms))
           .collect();
@@ -3795,6 +3856,14 @@ impl SessionManager {
       let suspend_candidates: Vec<(AccountKey, String, u64, Arc<AtomicBool>)> = {
         let locked = self.inner.lock().await;
         let needs_auth_members = Self::group_needs_auth_members(&locked);
+        let keep_alive: HashSet<String> = locked
+          .store
+          .settings
+          .warm_keep_alive_accounts
+          .iter()
+          .map(|value| value.trim().to_string())
+          .filter(|value| !value.is_empty())
+          .collect();
         locked
           .warm_pool
           .iter()
@@ -3808,6 +3877,7 @@ impl SessionManager {
               && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
               && !needs_auth_members.contains(*k)
+              && !keep_alive.contains(&format!("{}:{}", k.provider_id.as_str(), k.uuid))
           })
           .map(|(k, entry)| {
             (

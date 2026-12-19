@@ -2941,6 +2941,7 @@ impl SessionManager {
     isolate_same_proxy_keep_alive: Option<bool>,
     max_warm_desktop_views: Option<u8>,
     idle_reclaim_mins: Option<u16>,
+    warm_keep_alive_accounts: Option<Vec<String>>,
     silent_sync_interval_mins: Option<u16>,
     enable_protocol_transport: Option<bool>,
     ui_zoom_percent: Option<u16>,
@@ -3045,6 +3046,18 @@ impl SessionManager {
       let next_idle_reclaim = idle_reclaim_mins
         .map(normalize_idle_reclaim_mins)
         .unwrap_or_else(|| normalize_idle_reclaim_mins(previous.idle_reclaim_mins));
+      let next_warm_keep_alive = warm_keep_alive_accounts
+        .map(|values| {
+          let mut seen = HashSet::new();
+          values
+            .into_iter()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+            .take(200)
+            .collect::<Vec<_>>()
+        })
+        .unwrap_or_else(|| previous.warm_keep_alive_accounts.clone());
+      let keep_alive_changed = next_warm_keep_alive != previous.warm_keep_alive_accounts;
       let next_interval = silent_sync_interval_mins
         .map(|v| v.min(120))
         .unwrap_or(previous.silent_sync_interval_mins);
@@ -3147,6 +3160,7 @@ impl SessionManager {
       locked.store.settings.isolate_same_proxy_keep_alive = next_isolate;
       locked.store.settings.max_warm_desktop_views = next_max_warm;
       locked.store.settings.idle_reclaim_mins = next_idle_reclaim;
+      locked.store.settings.warm_keep_alive_accounts = next_warm_keep_alive;
       locked.store.settings.silent_sync_interval_mins = next_interval;
       locked.store.settings.enable_protocol_transport = next_protocol;
       locked.store.settings.ui_zoom_percent = next_ui_zoom;
@@ -3207,6 +3221,10 @@ impl SessionManager {
       if next_max_warm < previous.max_warm_desktop_views {
         Self::evict_warm_pool_if_needed(app, &mut locked, None, next_max_warm as usize);
       }
+      #[cfg(desktop)]
+      if !locked.store.settings.warm_keep_alive_accounts.is_empty() {
+        Self::evict_unselected_warm_entries(app, &mut locked);
+      }
       self.minimize_to_tray.store(minimize_to_tray, Ordering::SeqCst);
       #[cfg(desktop)]
       crate::platform::set_prevent_sleep(next_prevent_sleep);
@@ -3238,7 +3256,8 @@ impl SessionManager {
         labels,
         suspended_labels,
         (previous.isolate_same_proxy_keep_alive && !next_isolate)
-          || next_max_warm > previous.max_warm_desktop_views,
+          || next_max_warm > previous.max_warm_desktop_views
+          || keep_alive_changed,
       )
     };
 

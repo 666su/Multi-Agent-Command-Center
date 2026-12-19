@@ -3116,6 +3116,14 @@ impl SessionManager {
           None
         } else {
           let isolate_same_proxy = locked.store.settings.isolate_same_proxy_keep_alive;
+          let keep_alive: HashSet<String> = locked
+            .store
+            .settings
+            .warm_keep_alive_accounts
+            .iter()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .collect();
           let occupied_proxy_groups: HashSet<(ProviderId, String)> = if isolate_same_proxy {
             let mut set: HashSet<(ProviderId, String)> = locked
               .warm_pool
@@ -3134,6 +3142,11 @@ impl SessionManager {
               return false;
             }
             if !resolve_provider(&a.provider_id).is_some_and(|s| s.info.enabled) {
+              return false;
+            }
+            if !keep_alive.is_empty()
+              && !keep_alive.contains(&format!("{}:{}", a.provider_id.as_str(), a.uuid))
+            {
               return false;
             }
             let k = AccountKey {

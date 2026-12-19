@@ -324,6 +324,7 @@ export interface AppSettings {
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
+  warmKeepAliveAccounts?: string[];
   silentSyncIntervalMins: number;
   enableProtocolTransport?: boolean;
   uiZoomPercent?: number;
