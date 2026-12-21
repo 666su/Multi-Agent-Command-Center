@@ -112,7 +112,7 @@ jobs:
           unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-unsigned.apk' | head -n 1)
           : "${unsigned:?Missing unsigned APK}"
           aligned="$RUNNER_TEMP/diehao-mcc-aligned.apk"
-          out="$RUNNER_TEMP/Diehao-MCC-0.9.5-android-arm64-release.apk"
+          out="$RUNNER_TEMP/Diehao-MCC-0.9.7-android-arm64-release.apk"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
             --ks "$keystore" --ks-key-alias dsh \
@@ -125,5 +125,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: diehao-mcc-android-arm64-release
-          path: ${{ runner.temp }}/Diehao-MCC-0.9.5-android-arm64-release.apk
+          path: ${{ runner.temp }}/Diehao-MCC-0.9.7-android-arm64-release.apk
           if-no-files-found: error
