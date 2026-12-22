@@ -538,7 +538,10 @@ impl SessionManager {
     }
     let is_warm = {
       let mut locked = self.inner.lock().await;
+      #[cfg(desktop)]
       let warm = locked.warm_pool.contains_key(&key);
+      #[cfg(not(desktop))]
+      let warm = false;
       if !warm {
         locked.pending_open_urls.insert(key.clone(), parsed.to_string());
       }
