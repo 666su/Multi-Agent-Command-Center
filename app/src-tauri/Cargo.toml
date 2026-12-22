@@ -1,12 +1,15 @@
 [package]
 name = "multi-agent-account-manager"
-version = "0.9.9"
+version = "0.9.12"
 edition = "2021"
 rust-version = "1.85"
 homepage = "https://diehao.ldjx7.qzz.io"
 
 [lib]
 name = "multi_agent_account_manager_lib"
+# Windows GNU builds link the desktop app from the rlib.  Including cdylib /
+# staticlib here makes GNU ld export too many symbols (export ordinal > 65535).
+# Android/iOS builds need: ["staticlib", "cdylib", "rlib"].
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
