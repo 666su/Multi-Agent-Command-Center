@@ -2495,6 +2495,7 @@ mod tests {
         alias: "work@example.com".to_string(),
         created_at_ms: 1700000000000,
         auto_alias: false,
+        alias_updated_at_ms: 0,
         proxy_url: None,
         proxy_via_relay: false,
         proxy_pool_id: None,

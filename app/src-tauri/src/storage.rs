@@ -979,6 +979,10 @@ pub struct AccountRecord {
   pub created_at_ms: u64,
   #[serde(default)]
   pub auto_alias: bool,
+  /// Timestamp of the last alias change. Used by multi-device sync so an older
+  /// remote snapshot cannot overwrite a name the user just edited locally.
+  #[serde(default)]
+  pub alias_updated_at_ms: u64,
   #[serde(default)]
   pub proxy_url: Option<String>,
   #[serde(default)]
@@ -2061,6 +2065,11 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .or_else(|| item_obj.get("auto_alias"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+      let alias_updated_at_ms = item_obj
+        .get("aliasUpdatedAtMs")
+        .or_else(|| item_obj.get("alias_updated_at_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
       let proxy_url = item_obj
         .get("proxyUrl")
         .or_else(|| item_obj.get("proxy_url"))
@@ -2191,6 +2200,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         alias,
         created_at_ms,
         auto_alias,
+        alias_updated_at_ms,
         proxy_url,
         proxy_via_relay,
         proxy_pool_id,

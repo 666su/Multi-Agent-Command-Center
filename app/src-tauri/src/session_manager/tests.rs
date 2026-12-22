@@ -8,6 +8,7 @@
       alias: alias.to_string(),
       created_at_ms: 1,
       auto_alias: false,
+      alias_updated_at_ms: 0,
       proxy_url: None,
       proxy_via_relay: false,
       proxy_pool_id: None,

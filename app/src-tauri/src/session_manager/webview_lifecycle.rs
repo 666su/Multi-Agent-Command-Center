@@ -5083,6 +5083,7 @@ impl SessionManager {
       target.auth_state = AuthState::LoggedOut;
       if revert_placeholder {
         target.alias = "待登录账号".to_string();
+        target.alias_updated_at_ms = now_ms();
       }
       target.quota_detail = None;
       target.quota_text = None;
@@ -5307,6 +5308,7 @@ impl SessionManager {
         if !cleaned.is_empty() && cleaned.len() <= 80 {
           if target.alias != cleaned {
             target.alias = cleaned.to_string();
+            target.alias_updated_at_ms = now_ms();
             alias_updated = Some(cleaned.to_string());
           }
           target.auto_alias = false;
@@ -5319,6 +5321,7 @@ impl SessionManager {
             || (cleaned != "已登录账号" && target.alias != cleaned);
           if should_apply_soft {
             target.alias = cleaned.to_string();
+            target.alias_updated_at_ms = now_ms();
             alias_updated = Some(cleaned.to_string());
             changed = true;
           }

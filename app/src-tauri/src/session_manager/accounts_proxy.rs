@@ -212,6 +212,7 @@ impl SessionManager {
         alias,
         created_at_ms: now_ms(),
         auto_alias,
+        alias_updated_at_ms: if auto_alias { 0 } else { now_ms() },
         proxy_url,
         proxy_via_relay: effective_via_relay,
         proxy_pool_id: clean_pool_id.clone(),
@@ -720,6 +721,9 @@ impl SessionManager {
       .ok_or_else(|| "未找到匹配的账号记录".to_string())?;
     let mut updated = locked.store.accounts[index].clone();
     if !alias.is_empty() {
+      if updated.alias != alias {
+        updated.alias_updated_at_ms = now_ms();
+      }
       updated.alias = alias.to_string();
       updated.auto_alias = false;
     }
@@ -789,6 +793,10 @@ impl SessionManager {
       locked.store.accounts[index] = previous;
       return Err(err);
     }
+    // Alias / proxy / timezone edits must participate in multi-device sync;
+    // otherwise a later remote snapshot restores the old name.
+    self.mark_store_dirty();
+    self.schedule_cloud_push(app);
 
     #[cfg(desktop)]
     if proxy_changed || timezone_changed {

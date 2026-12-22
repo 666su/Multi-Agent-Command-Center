@@ -1,5 +1,24 @@
 use super::*;
 
+/// Decide whether an incoming sync snapshot may replace the local account
+/// alias. A newer explicit timestamp always wins; legacy snapshots without
+/// timestamps keep the old "incoming wins" behavior but never downgrade a
+/// manual local name to an auto-generated one.
+fn should_take_incoming_alias(
+  existing_ts: u64,
+  existing_auto: bool,
+  incoming_ts: u64,
+  incoming_auto: bool,
+) -> bool {
+  if incoming_ts != existing_ts {
+    return incoming_ts > existing_ts;
+  }
+  if incoming_ts == 0 {
+    return !(!existing_auto && incoming_auto);
+  }
+  existing_auto && !incoming_auto
+}
+
 impl SessionManager {
   #[allow(dead_code)]
   pub(super) fn collect_provider_cookie_urls(spec: &ProviderSpec) -> Vec<Url> {
@@ -665,8 +684,20 @@ impl SessionManager {
             );
           }
           if !incoming.alias.trim().is_empty() {
-            existing.alias = incoming.alias.clone();
-            existing.auto_alias = incoming.auto_alias;
+            // Never let an older remote snapshot overwrite a newer local
+            // rename. Legacy records without timestamps (0 on both sides)
+            // keep the old "incoming wins" behavior, except that a manual
+            // local name is not replaced by an auto-generated one.
+            if should_take_incoming_alias(
+              existing.alias_updated_at_ms,
+              existing.auto_alias,
+              incoming.alias_updated_at_ms,
+              incoming.auto_alias,
+            ) {
+              existing.alias = incoming.alias.clone();
+              existing.auto_alias = incoming.auto_alias;
+              existing.alias_updated_at_ms = incoming.alias_updated_at_ms;
+            }
           }
           if incoming.created_at_ms > 0
             && (existing.created_at_ms == 0 || incoming.created_at_ms < existing.created_at_ms)
@@ -777,6 +808,7 @@ impl SessionManager {
           if rec.alias.trim().is_empty() {
             rec.alias = format!("账号 {}", locked.store.accounts.len() + 1);
             rec.auto_alias = true;
+            rec.alias_updated_at_ms = 0;
           }
           locked.store.accounts.push(rec);
           added_accounts += 1;
@@ -2415,6 +2447,29 @@ impl SessionManager {
         locked.conflicts.is_empty()
           && locked.store.settings.webdav.auto_sync_enabled
           && locked.store.settings.webdav.auto_push_on_auth
+      };
+      if enabled {
+        mgr.run_cloud_auto_push(&app_handle, true).await;
+      }
+    });
+  }
+
+  /// Debounced cloud push for metadata edits (rename, proxy, timezone).
+  /// Unlike `schedule_auth_cloud_push`, this does not require
+  /// `auto_push_on_auth`: a manual rename should always propagate while
+  /// automatic sync is enabled.
+  pub(crate) fn schedule_cloud_push(self: &Arc<Self>, app: &AppHandle) {
+    let seq = self.auth_sync_push_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let mgr = Arc::clone(self);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+      tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+      if mgr.auth_sync_push_seq.load(Ordering::SeqCst) != seq {
+        return;
+      }
+      let enabled = {
+        let locked = mgr.inner.lock().await;
+        locked.conflicts.is_empty() && locked.store.settings.webdav.auto_sync_enabled
       };
       if enabled {
         mgr.run_cloud_auto_push(&app_handle, true).await;
@@ -4538,5 +4593,29 @@ impl SessionManager {
   pub async fn bind_account_email(&self, email: String, code: String) -> Result<String, String> {
     let (url, token, _) = self.resolve_logged_account_credentials().await?;
     crate::welfare::bind_account_email(&url, &token, &email, &code).await
+  }
+}
+
+#[cfg(test)]
+mod alias_merge_tests {
+  use super::should_take_incoming_alias;
+
+  #[test]
+  fn newer_local_rename_survives_older_remote_snapshot() {
+    assert!(!should_take_incoming_alias(200, false, 0, false));
+    assert!(!should_take_incoming_alias(200, false, 100, false));
+  }
+
+  #[test]
+  fn newer_remote_rename_wins() {
+    assert!(should_take_incoming_alias(100, false, 200, false));
+    assert!(should_take_incoming_alias(0, false, 200, false));
+  }
+
+  #[test]
+  fn legacy_snapshots_keep_old_behavior_but_prefer_manual_local_name() {
+    assert!(should_take_incoming_alias(0, false, 0, false));
+    assert!(!should_take_incoming_alias(0, false, 0, true));
+    assert!(should_take_incoming_alias(0, true, 0, false));
   }
 }

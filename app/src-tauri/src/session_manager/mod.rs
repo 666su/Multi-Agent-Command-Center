@@ -1223,6 +1223,7 @@ impl SessionManager {
               .filter(|s| !s.trim().is_empty())
               .unwrap_or_else(|| "自定义账号".to_string());
             acc.auto_alias = false;
+            acc.alias_updated_at_ms = now_ms();
           }
           startup_store_dirty = true;
         }
