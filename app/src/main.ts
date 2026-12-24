@@ -488,6 +488,12 @@ type ModalMode =
       saving?: boolean;
     }
   | {
+      kind: "group-mute";
+      groupId: string;
+      enabledDraft: boolean;
+      mutedDraft: AccountKey[];
+    }
+  | {
       kind: "group-knowledge";
       group: GroupChatRecord;
       tab: "context" | "skills" | "roles" | "templates" | "automation" | "adapters";
@@ -554,7 +560,6 @@ type ModalMode =
       hiddenDraft: string[];
     }
   | { kind: "delete-group"; group: GroupChatRecord }
-  | { kind: "clear-all-messages" }
   | { kind: "notes-mobile"; query: string }
   | {
       kind: "note-editor";
@@ -1497,8 +1502,11 @@ function utf8ToBase64(text: string): string {
 
 function autoResizeComposerTextarea(el: HTMLTextAreaElement | null): void {
   if (!el) return;
+  const mobile = Boolean(el.closest(".mobile-shell, .wx-mobile"));
+  const minHeight = mobile ? 36 : 88;
+  const maxHeight = mobile ? 112 : 320;
   el.style.height = "auto";
-  const next = Math.min(Math.max(el.scrollHeight, 36), 132);
+  const next = Math.min(Math.max(el.scrollHeight, minHeight), maxHeight);
   el.style.height = `${next}px`;
 }
 
@@ -4005,6 +4013,39 @@ const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
 const groupSelectedTemplateIds: Record<string, string> = {};
+type GroupMuteConfig = { enabled: boolean; mutedMembers: AccountKey[] };
+const GROUP_MUTE_STORAGE_KEY = "maam.group.mute";
+function loadGroupMuteConfigs(): Record<string, GroupMuteConfig> {
+  try {
+    const raw = localStorage.getItem(GROUP_MUTE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, GroupMuteConfig>;
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+let groupMuteConfigs: Record<string, GroupMuteConfig> = loadGroupMuteConfigs();
+function saveGroupMuteConfigs(): void {
+  try {
+    localStorage.setItem(GROUP_MUTE_STORAGE_KEY, JSON.stringify(groupMuteConfigs));
+  } catch {}
+}
+function getGroupMuteConfig(groupId: string): GroupMuteConfig {
+  const raw = groupMuteConfigs[groupId];
+  return {
+    enabled: Boolean(raw?.enabled),
+    mutedMembers: Array.isArray(raw?.mutedMembers) ? raw.mutedMembers : [],
+  };
+}
+function setGroupMuteConfig(groupId: string, config: GroupMuteConfig): void {
+  groupMuteConfigs[groupId] = {
+    enabled: config.enabled,
+    mutedMembers: config.mutedMembers.map((m) => ({ providerId: m.providerId, uuid: m.uuid })),
+  };
+  saveGroupMuteConfigs();
+}
 let groupTaskFilter: "all" | GroupTaskCardStatus = "all";
 let drawerTaskFormOpen = false;
 let drawerTaskTitleDraft = "";
@@ -6836,21 +6877,15 @@ function getHomepageOrderedAccounts(state: ManagerSnapshot): AccountRecord[] {
   return entries.map((entry) => entry.account);
 }
 
-function renderDesktopChatsLayoutSwitch(state: ManagerSnapshot): string {
-  const hasAnyMessages =
-    state.groupChats.some((group) => group.messages.length > 0) ||
-    (state.cueDirectChats ?? []).some(
-      (chat) =>
-        chat.messages.length > 0 ||
-        (chat.archivedTopics ?? []).some((topic) => topic.messages.length > 0)
-    );
+function renderDesktopChatsLayoutSwitch(): string {
+  const hasUnread = Object.values(unreadCountsMap).some((count) => count > 0);
   return `
     <div class="wx-chat-layout-switch" role="tablist" aria-label="${tHtml("会话列表布局")}">
       <button class="wx-chat-filter-pill ${desktopChatsLayout === "flat" ? "active" : ""}" data-chat-layout="flat" role="tab" aria-selected="${desktopChatsLayout === "flat"}" type="button">${tHtml("全部会话")}</button>
       <button class="wx-chat-filter-pill ${desktopChatsLayout === "team" ? "active" : ""}" data-chat-layout="team" role="tab" aria-selected="${desktopChatsLayout === "team"}" type="button">${tHtml("团队分组")}</button>
       <span class="wx-chat-layout-spacer"></span>
-      ${desktopChatsLayout === "team" ? `<button class="wx-chat-filter-pill wx-chat-layout-add" data-desktop-quick-action="create-team" title="${tHtml("新建团队")}" type="button">${tHtml("+ 新建团队")}</button>` : ""}
-      <button class="wx-chat-filter-pill wx-chat-layout-clear" data-chat-clear-all="1" title="${hasAnyMessages ? tHtml("清空所有会话消息") : tHtml("暂无可清空消息")}" aria-label="${tHtml("清空所有会话消息")}" type="button" ${hasAnyMessages ? "" : "disabled"}>${ICON_TRASH}</button>
+      ${desktopChatsLayout === "team" ? `<button class="wx-chat-filter-pill wx-chat-layout-add" data-desktop-quick-action="create-team" title="${tHtml("新建团队")}" type="button">${tHtml("+ 新建")}</button>` : ""}
+      <button class="wx-chat-filter-pill wx-chat-layout-clear" data-clear-unread-badges="1" title="${hasUnread ? tHtml("清除所有未读数字（不会删除消息）") : tHtml("暂无未读数字")}" aria-label="${tHtml("清除所有未读数字（不会删除消息）")}" type="button" ${hasUnread ? "" : "disabled"}>${tHtml("清未读")}</button>
     </div>
   `;
 }
@@ -6968,7 +7003,7 @@ function renderDesktopChatsTeamBody(
 }
 
 function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
-  return renderDesktopChatsLayoutSwitch(state) + renderDesktopChatsTabBody(state, query);
+  return renderDesktopChatsLayoutSwitch() + renderDesktopChatsTabBody(state, query);
 }
 
 function renderDesktopChatsTabBody(state: ManagerSnapshot, query: string): string {
@@ -10051,11 +10086,7 @@ async function setModal(
     document.querySelector<HTMLTextAreaElement>("#modal-group-context-input")?.focus();
   } else if (next.kind === "settings" && snapshot?.platform !== "windows") {
     document.querySelector<HTMLInputElement>("#modal-shortcut-input")?.focus();
-  } else if (
-    next.kind === "remove" ||
-    next.kind === "delete-group" ||
-    next.kind === "clear-all-messages"
-  ) {
+  } else if (next.kind === "remove" || next.kind === "delete-group") {
     document.querySelector<HTMLButtonElement>("#modal-confirm-btn")?.focus();
   }
 }
@@ -10161,76 +10192,6 @@ async function callCommand(
     return false;
   } finally {
     optimisticSwitching = null;
-    busy = false;
-    render();
-    restoreScrollPosition();
-  }
-}
-
-async function clearAllConversationMessages(current: ManagerSnapshot): Promise<void> {
-  if (busy) return;
-  busy = true;
-  saveScrollPosition();
-  let lastSnap: ManagerSnapshot | null = null;
-  let cleared = 0;
-  let failed = 0;
-  try {
-    const source = snapshot ?? current;
-    for (const group of [...source.groupChats]) {
-      if (group.messages.length === 0) continue;
-      try {
-        lastSnap = await invoke<ManagerSnapshot>("clear_group_messages", {
-          groupId: group.id,
-        });
-        cleared += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-    for (const chat of [...(source.cueDirectChats ?? [])]) {
-      const providerId = chat.providerId ?? "cue";
-      const uuid = chat.accountUuid;
-      const topics = [...(chat.archivedTopics ?? [])];
-      if (chat.messages.length > 0) {
-        try {
-          lastSnap = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
-            providerId,
-            uuid,
-            topicId: "__current__",
-          });
-          cleared += 1;
-        } catch {
-          failed += 1;
-        }
-      }
-      for (const topic of topics) {
-        try {
-          lastSnap = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
-            providerId,
-            uuid,
-            topicId: topic.id,
-          });
-          cleared += 1;
-        } catch {
-          failed += 1;
-        }
-      }
-    }
-    if (lastSnap && acceptSnapshot(lastSnap)) {
-      syncViewModeFromSnapshot(snapshot!);
-    }
-    unreadCountsMap = {};
-    saveUnreadCountsMap();
-    if (snapshot) {
-      const notice =
-        cleared === 0 && failed === 0
-          ? t("没有需要清空的会话消息")
-          : failed > 0
-            ? t("已清空 {0} 个会话，{1} 个失败", cleared, failed)
-            : t("已清空所有会话消息");
-      snapshot = { ...snapshot, notice };
-    }
-  } finally {
     busy = false;
     render();
     restoreScrollPosition();
@@ -13996,15 +13957,39 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
-  if (modal.kind === "clear-all-messages") {
+  if (modal.kind === "group-mute") {
+    const gm = modal;
+    const group = state.groupChats.find((g) => g.id === gm.groupId);
+    if (!group) return "";
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card">
-          <div class="modal-title">${tHtml("清空所有消息")}</div>
-          <div class="modal-desc">${tHtml("将清空所有账号会话和团队群聊在应用内的本地消息记录，并删除账号会话的历史话题；不会删除账号、团队和登录状态，也不影响平台网页上的原生历史。此操作不可撤销。")}</div>
+        <div class="modal-card group-mute-modal">
+          <div class="modal-title">${tHtml("禁言模式「{0}」", escapeHtml(group.name))}</div>
+          <div class="modal-desc">${tHtml("开启后，标记为「禁言」的成员不会主动回话；只有你在消息里 @ 他们（或手动指定接收成员）时才会发言。")}</div>
+          <label class="group-mute-enable">
+            <input id="group-mute-enabled" type="checkbox" ${gm.enabledDraft ? "checked" : ""} />
+            <span>${tHtml("启用禁言模式")}</span>
+          </label>
+          <div class="group-mute-member-list">
+            ${
+              group.members.length === 0
+                ? `<div class="group-picker-empty">${tHtml("当前群没有成员")}</div>`
+                : group.members
+                    .map((member) => {
+                      const meta = resolveMemberMeta(state, member);
+                      const muted = gm.mutedDraft.some((m) => sameAccountKey(m, member));
+                      return `<button class="group-mute-member ${muted ? "is-muted" : ""}" data-group-mute-member-provider="${escapeHtml(member.providerId)}" data-group-mute-member-uuid="${escapeHtml(member.uuid)}" type="button">
+                        <span class="group-mute-check ${muted ? "checked" : ""}"></span>
+                        <span class="group-mute-member-name">${escapeHtml(meta.alias)}</span>
+                        <span class="group-mute-member-state">${muted ? tHtml("仅被 @ 时发言") : tHtml("正常发言")}</span>
+                      </button>`;
+                    })
+                    .join("")
+            }
+          </div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
-            <button id="modal-confirm-btn" class="btn danger" type="button">${tHtml("确认清空")}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button">${tHtml("保存")}</button>
           </div>
         </div>
       </div>
@@ -19205,6 +19190,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
     activeGroup.members.some((m) => sameAccountKey(m, t))
   );
+  const groupMuteCfg = getGroupMuteConfig(activeGroup.id);
+  const mutedGroupMembers = groupMuteCfg.enabled
+    ? activeGroup.members.filter((m) =>
+        groupMuteCfg.mutedMembers.some((mm) => sameAccountKey(mm, m))
+      )
+    : [];
   const memberEntries = activeGroup.members.map((m) => {
     const meta = resolveMemberMeta(state, m);
     const isNeedsAuth = activeGroup.messages.some(
@@ -19539,6 +19530,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
               ${relayTemplateSelectHtml}
               <button id="wx-group-target-popover-btn" class="wx-toolbar-chip ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定接收成员（输入 @ 也可快捷点名）")}">@ ${escapeHtml(selectedTargetLabel)}</button>
+              <button class="wx-toolbar-chip ${groupMuteCfg.enabled ? "active" : ""}" data-open-group-mute="1" type="button" title="${tHtml("禁言模式：未 @ 的禁言成员不主动发言")}">${tHtml("禁言")}${mutedGroupMembers.length > 0 ? ` ${mutedGroupMembers.length}` : ""}</button>
               <button class="wx-toolbar-chip ${crossMemberContext ? "active" : ""}" data-toggle-cross-ctx="1" type="button" title="${tHtml("开启后成员可互看未读回复；盲测对比时可关闭")}">${tHtml("成员互看")}</button>
             </div>
             <div class="wx-toolbar-right">
@@ -19598,6 +19590,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
           ${relayTemplateSelectHtml}
           <button class="workflow-mode-btn ${crossMemberContext ? "active" : ""}" data-toggle-cross-ctx="1" type="button" title="${tHtml("开启后成员可互看未读回复；盲测对比时可关闭")}">${tHtml("成员互看")}</button>
+          <button class="workflow-mode-btn ${groupMuteCfg.enabled ? "active" : ""}" data-open-group-mute="1" type="button" title="${tHtml("禁言模式：未 @ 的禁言成员不主动发言")}">${tHtml("禁言")}${mutedGroupMembers.length > 0 ? ` ${mutedGroupMembers.length}` : ""}</button>
         </div>
         ${harkWorkflowHintHtml}
         <div class="group-target-chips grouped">
@@ -21476,10 +21469,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLElement>("[data-chat-clear-all]").forEach((btn) => {
+  document.querySelectorAll<HTMLElement>("[data-clear-unread-badges]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (btn.hasAttribute("disabled")) return;
-      void setModal({ kind: "clear-all-messages" });
+      unreadCountsMap = {};
+      saveUnreadCountsMap();
+      showInlineNotice(t("已清除未读数字（消息未删除）"));
+      rerenderPreservingScroll();
     });
   });
 
@@ -23049,6 +23045,42 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelectorAll<HTMLElement>("[data-open-group-mute]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const activeGroup = resolveEffectiveActiveGroup(state);
+      if (!activeGroup) return;
+      const cfg = getGroupMuteConfig(activeGroup.id);
+      await setModal({
+        kind: "group-mute",
+        groupId: activeGroup.id,
+        enabledDraft: cfg.enabled,
+        mutedDraft: cfg.mutedMembers.map((m) => ({ ...m })),
+      });
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#group-mute-enabled")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "group-mute") return;
+    modal.enabledDraft = (ev.currentTarget as HTMLInputElement).checked;
+    rerenderPreservingScroll();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-group-mute-member-uuid]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-mute") return;
+      const providerId = btn.dataset.groupMuteMemberProvider as ProviderId | undefined;
+      const uuid = btn.dataset.groupMuteMemberUuid;
+      if (!providerId || !uuid) return;
+      const key = { providerId, uuid };
+      const exists = modal.mutedDraft.some((m) => sameAccountKey(m, key));
+      modal.mutedDraft = exists
+        ? modal.mutedDraft.filter((m) => !sameAccountKey(m, key))
+        : [...modal.mutedDraft, key];
+      modal.enabledDraft = true;
+      rerenderPreservingScroll();
+    });
+  });
+
   document.querySelector("#group-clear-msgs-btn")?.addEventListener("click", async () => {
     if (!state.activeGroupId) return;
     await callCommand("clear_group_messages", { groupId: state.activeGroupId });
@@ -23744,6 +23776,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const combinedContent = [raw, attachBlock].filter(Boolean).join("\n\n");
       const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
       const group = state.groupChats.find((g) => g.id === gid);
+      const muteCfg = group
+        ? getGroupMuteConfig(group.id)
+        : { enabled: false, mutedMembers: [] as AccountKey[] };
+      const mutedMembers = group
+        ? group.members.filter((member) =>
+            muteCfg.enabled &&
+            muteCfg.mutedMembers.some((muted) => sameAccountKey(muted, member))
+          )
+        : [];
+      const isMutedMember = (member: AccountKey) =>
+        mutedMembers.some((muted) => sameAccountKey(muted, member));
       const chosen = (groupTargets[gid] ?? []).filter((t) =>
         group?.members.some((m) => sameAccountKey(m, t))
       );
@@ -23769,6 +23812,32 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         );
         groupAutoChannels[gid] = chosenAutoChannels;
       }
+      let targetMembers: AccountKey[] | null = chosen.length > 0 ? chosen : null;
+      if (group && muteCfg.enabled && mutedMembers.length > 0) {
+        // 禁言模式：没有 @ / 没有手动指定接收成员时，默认不把消息发给被禁言成员。
+        if (!inline.hasMention && chosen.length === 0) {
+          const allowed = group.members.filter((member) => !isMutedMember(member));
+          if (allowed.length === 0) {
+            showInlineNotice(t("当前群已全员禁言，请 @ 指定成员后再发送"));
+            return;
+          }
+          if (group.workflowMode === "commander") {
+            const commander = group.commander;
+            if (commander && isMutedMember(commander)) {
+              showInlineNotice(t("当前群指挥官已禁言，请 @ 指定成员后再发送"));
+              return;
+            }
+            // 不传 targetMembers，保留指挥官模式原本的自动派发/汇总流程。
+          } else if (group.workflowMode === "a2a_relay") {
+            targetMembers = [allowed[0]];
+          } else {
+            targetMembers = allowed;
+          }
+        }
+        // 自动按额度选号可能选中被禁言成员，禁言模式下不启用自动通道。
+        chosenAutoChannels = [];
+        groupAutoChannels[gid] = [];
+      }
       replyToId = groupReplyToMsgId[gid] ?? null;
       forceChatScrollBottomKeys.add(`group:${gid}`);
       groupDrafts[gid] = "";
@@ -23779,7 +23848,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       ok = await callCommand("send_group_message", {
         groupId: gid,
         content: combinedContent,
-        targetMembers: chosen.length > 0 ? chosen : null,
+        targetMembers,
         autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
         attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         replyToId,
@@ -31410,9 +31479,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (saved && modal === currentModal) {
         await setModal({ kind: "none" });
       }
-    } else if (currentModal.kind === "clear-all-messages") {
+    } else if (currentModal.kind === "group-mute") {
+      const group = state.groupChats.find((g) => g.id === currentModal.groupId);
+      if (group) {
+        const mutedMembers = currentModal.mutedDraft.filter((m) =>
+          group.members.some((member) => sameAccountKey(member, m))
+        );
+        setGroupMuteConfig(group.id, {
+          enabled: currentModal.enabledDraft,
+          mutedMembers,
+        });
+      }
       await setModal({ kind: "none" });
-      await clearAllConversationMessages(state);
     } else if (currentModal.kind === "delete-group") {
       await setModal({ kind: "none" });
       await callCommand("delete_group_chat", { groupId: currentModal.group.id });

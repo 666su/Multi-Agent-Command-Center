@@ -4763,8 +4763,9 @@ body,
 
 .composer-input-box .group-chat-input {
   width: 100%;
-  min-height: 36px;
-  max-height: 132px;
+  flex: 0 0 auto;
+  min-height: 88px;
+  max-height: 320px;
   padding: 8px 12px;
   line-height: 20px;
   resize: none;
@@ -8132,20 +8133,105 @@ body,
 }
 
 .wx-chat-layout-clear {
-  width: 26px;
-  min-width: 26px;
-  padding: 0;
-  justify-content: center;
+  flex: 0 0 auto;
   color: var(--wx-text-sub);
+  font-weight: 600;
 }
 
 .wx-chat-layout-clear:hover {
-  color: #ef4444;
+  color: var(--wx-accent);
 }
 
 .wx-chat-layout-clear:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.group-mute-modal {
+  max-width: 520px;
+}
+
+.group-mute-enable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.group-mute-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+.group-mute-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--stage-bg);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-mute-member.is-muted {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.group-mute-check {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--stage-bg);
+}
+
+.group-mute-check.checked {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.group-mute-check.checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: 2px solid #fff;
+  border-top: 0;
+  border-left: 0;
+  transform: rotate(45deg);
+}
+
+.group-mute-member-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-mute-member-state {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-sub);
 }
 
 .wx-team-chat-list {
