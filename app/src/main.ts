@@ -554,6 +554,7 @@ type ModalMode =
       hiddenDraft: string[];
     }
   | { kind: "delete-group"; group: GroupChatRecord }
+  | { kind: "clear-all-messages" }
   | { kind: "notes-mobile"; query: string }
   | {
       kind: "note-editor";
@@ -6835,12 +6836,21 @@ function getHomepageOrderedAccounts(state: ManagerSnapshot): AccountRecord[] {
   return entries.map((entry) => entry.account);
 }
 
-function renderDesktopChatsLayoutSwitch(): string {
+function renderDesktopChatsLayoutSwitch(state: ManagerSnapshot): string {
+  const hasAnyMessages =
+    state.groupChats.some((group) => group.messages.length > 0) ||
+    (state.cueDirectChats ?? []).some(
+      (chat) =>
+        chat.messages.length > 0 ||
+        (chat.archivedTopics ?? []).some((topic) => topic.messages.length > 0)
+    );
   return `
     <div class="wx-chat-layout-switch" role="tablist" aria-label="${tHtml("会话列表布局")}">
       <button class="wx-chat-filter-pill ${desktopChatsLayout === "flat" ? "active" : ""}" data-chat-layout="flat" role="tab" aria-selected="${desktopChatsLayout === "flat"}" type="button">${tHtml("全部会话")}</button>
       <button class="wx-chat-filter-pill ${desktopChatsLayout === "team" ? "active" : ""}" data-chat-layout="team" role="tab" aria-selected="${desktopChatsLayout === "team"}" type="button">${tHtml("团队分组")}</button>
-      ${desktopChatsLayout === "team" ? `<span class="wx-chat-layout-spacer"></span><button class="wx-chat-filter-pill wx-chat-layout-add" data-desktop-quick-action="create-team" title="${tHtml("新建团队")}" type="button">${tHtml("+ 新建团队")}</button>` : ""}
+      <span class="wx-chat-layout-spacer"></span>
+      ${desktopChatsLayout === "team" ? `<button class="wx-chat-filter-pill wx-chat-layout-add" data-desktop-quick-action="create-team" title="${tHtml("新建团队")}" type="button">${tHtml("+ 新建团队")}</button>` : ""}
+      <button class="wx-chat-filter-pill wx-chat-layout-clear" data-chat-clear-all="1" title="${hasAnyMessages ? tHtml("清空所有会话消息") : tHtml("暂无可清空消息")}" aria-label="${tHtml("清空所有会话消息")}" type="button" ${hasAnyMessages ? "" : "disabled"}>${ICON_TRASH}</button>
     </div>
   `;
 }
@@ -6958,7 +6968,7 @@ function renderDesktopChatsTeamBody(
 }
 
 function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
-  return renderDesktopChatsLayoutSwitch() + renderDesktopChatsTabBody(state, query);
+  return renderDesktopChatsLayoutSwitch(state) + renderDesktopChatsTabBody(state, query);
 }
 
 function renderDesktopChatsTabBody(state: ManagerSnapshot, query: string): string {
@@ -10041,7 +10051,11 @@ async function setModal(
     document.querySelector<HTMLTextAreaElement>("#modal-group-context-input")?.focus();
   } else if (next.kind === "settings" && snapshot?.platform !== "windows") {
     document.querySelector<HTMLInputElement>("#modal-shortcut-input")?.focus();
-  } else if (next.kind === "remove" || next.kind === "delete-group") {
+  } else if (
+    next.kind === "remove" ||
+    next.kind === "delete-group" ||
+    next.kind === "clear-all-messages"
+  ) {
     document.querySelector<HTMLButtonElement>("#modal-confirm-btn")?.focus();
   }
 }
@@ -10147,6 +10161,76 @@ async function callCommand(
     return false;
   } finally {
     optimisticSwitching = null;
+    busy = false;
+    render();
+    restoreScrollPosition();
+  }
+}
+
+async function clearAllConversationMessages(current: ManagerSnapshot): Promise<void> {
+  if (busy) return;
+  busy = true;
+  saveScrollPosition();
+  let lastSnap: ManagerSnapshot | null = null;
+  let cleared = 0;
+  let failed = 0;
+  try {
+    const source = snapshot ?? current;
+    for (const group of [...source.groupChats]) {
+      if (group.messages.length === 0) continue;
+      try {
+        lastSnap = await invoke<ManagerSnapshot>("clear_group_messages", {
+          groupId: group.id,
+        });
+        cleared += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    for (const chat of [...(source.cueDirectChats ?? [])]) {
+      const providerId = chat.providerId ?? "cue";
+      const uuid = chat.accountUuid;
+      const topics = [...(chat.archivedTopics ?? [])];
+      if (chat.messages.length > 0) {
+        try {
+          lastSnap = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
+            providerId,
+            uuid,
+            topicId: "__current__",
+          });
+          cleared += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      for (const topic of topics) {
+        try {
+          lastSnap = await invoke<ManagerSnapshot>("delete_direct_chat_topic", {
+            providerId,
+            uuid,
+            topicId: topic.id,
+          });
+          cleared += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    if (lastSnap && acceptSnapshot(lastSnap)) {
+      syncViewModeFromSnapshot(snapshot!);
+    }
+    unreadCountsMap = {};
+    saveUnreadCountsMap();
+    if (snapshot) {
+      const notice =
+        cleared === 0 && failed === 0
+          ? t("没有需要清空的会话消息")
+          : failed > 0
+            ? t("已清空 {0} 个会话，{1} 个失败", cleared, failed)
+            : t("已清空所有会话消息");
+      snapshot = { ...snapshot, notice };
+    }
+  } finally {
     busy = false;
     render();
     restoreScrollPosition();
@@ -13907,6 +13991,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${eModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(eModal.error))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("完成")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "clear-all-messages") {
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <div class="modal-title">${tHtml("清空所有消息")}</div>
+          <div class="modal-desc">${tHtml("将清空所有账号会话和团队群聊在应用内的本地消息记录，并删除账号会话的历史话题；不会删除账号、团队和登录状态，也不影响平台网页上的原生历史。此操作不可撤销。")}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
+            <button id="modal-confirm-btn" class="btn danger" type="button">${tHtml("确认清空")}</button>
           </div>
         </div>
       </div>
@@ -21375,6 +21473,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       desktopChatsLayout = next;
       saveDesktopChatsLayout(next);
       rerenderPreservingScroll();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-chat-clear-all]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.hasAttribute("disabled")) return;
+      void setModal({ kind: "clear-all-messages" });
     });
   });
 
@@ -31305,6 +31410,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (saved && modal === currentModal) {
         await setModal({ kind: "none" });
       }
+    } else if (currentModal.kind === "clear-all-messages") {
+      await setModal({ kind: "none" });
+      await clearAllConversationMessages(state);
     } else if (currentModal.kind === "delete-group") {
       await setModal({ kind: "none" });
       await callCommand("delete_group_chat", { groupId: currentModal.group.id });

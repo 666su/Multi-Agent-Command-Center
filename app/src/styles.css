@@ -8131,6 +8131,23 @@ body,
   font-weight: 600;
 }
 
+.wx-chat-layout-clear {
+  width: 26px;
+  min-width: 26px;
+  padding: 0;
+  justify-content: center;
+  color: var(--wx-text-sub);
+}
+
+.wx-chat-layout-clear:hover {
+  color: #ef4444;
+}
+
+.wx-chat-layout-clear:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .wx-team-chat-list {
   gap: 0;
 }
