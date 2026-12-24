@@ -495,50 +495,24 @@ fn fingerprint_seed_hash(seed: &str) -> u64 {
 /// Per-account browser fingerprint overrides. The seed is derived from the
 /// account id, so every account gets a stable, distinct profile while the
 /// same account keeps the same values across restarts. This complements the
-/// existing per-account WebView2 profile, proxy and timezone isolation.
+/// existing per-account WebView2 profile, proxy, locale and timezone isolation.
 #[cfg_attr(all(not(desktop), not(mobile)), allow(dead_code))]
-pub fn build_fingerprint_init_js(seed: &str) -> String {
-  let h = fingerprint_seed_hash(seed);
-  const SCREENS: &[(u32, u32, u32)] = &[
-    (1920, 1080, 1040),
-    (1536, 864, 824),
-    (1440, 900, 860),
-    (2560, 1440, 1400),
-    (1366, 768, 728),
-    (1680, 1050, 1010),
-  ];
-  let s = SCREENS[(h as usize) % SCREENS.len()];
-  let hw = [4u32, 6, 8, 12, 16][((h >> 8) as usize) % 5];
-  let mem = [4u32, 8, 16][((h >> 16) as usize) % 3];
-  const GPUS: &[(&str, &str)] = &[
-    (
-      "Google Inc. (Intel)",
-      "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)",
-    ),
-    (
-      "Google Inc. (NVIDIA)",
-      "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)",
-    ),
-    (
-      "Google Inc. (AMD)",
-      "ANGLE (AMD, AMD Radeon(TM) RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)",
-    ),
-    (
-      "Google Inc. (Intel)",
-      "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
-    ),
-  ];
-  let gpu = GPUS[((h >> 24) as usize) % GPUS.len()];
-  let canvas_seed = ((h & 0x7fffffff) as u32).max(1);
-  let gpu_vendor = serde_json::to_string(gpu.0).unwrap_or_else(|_| "\"Google Inc. (Intel)\"".to_string());
-  let gpu_renderer = serde_json::to_string(gpu.1).unwrap_or_else(|_| {
+pub fn build_fingerprint_init_js(seed: &str, timezone: Option<&str>) -> String {
+  let profile = fingerprint_profile(seed, timezone);
+  let gpu_vendor = serde_json::to_string(profile.gpu_vendor)
+    .unwrap_or_else(|_| "\"Google Inc. (Intel)\"".to_string());
+  let gpu_renderer = serde_json::to_string(profile.gpu_renderer).unwrap_or_else(|_| {
     "\"ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)\"".to_string()
   });
+  let language = serde_json::to_string(profile.locale).unwrap_or_else(|_| "\"en-US\"".to_string());
   let js = r##"(() => {
   const SW = __SW__, SH = __SH__, AH = __AH__;
   const HW = __HW__, MEM = __MEM__;
   const GPU_VENDOR = __GPU_VENDOR__, GPU_RENDERER = __GPU_RENDERER__;
+  const LANG = __LANG__;
   const CANVAS_SEED = __CANVAS_SEED__ >>> 0;
+  const WEBGL_SEED = __WEBGL_SEED__ >>> 0;
+  const AUDIO_SEED = __AUDIO_SEED__ >>> 0;
   const defineGetter = (obj, prop, getter) => {
     try {
       Object.defineProperty(obj, prop, { get: getter, configurable: true });
@@ -546,11 +520,18 @@ pub fn build_fingerprint_init_js(seed: &str) -> String {
   };
   try { defineGetter(Navigator.prototype, 'hardwareConcurrency', () => HW); } catch (_) {}
   try { defineGetter(Navigator.prototype, 'deviceMemory', () => MEM); } catch (_) {}
+  try { defineGetter(Navigator.prototype, 'language', () => LANG); } catch (_) {}
+  try {
+    defineGetter(Navigator.prototype, 'languages', () => Object.freeze([LANG, LANG.split('-')[0]]));
+  } catch (_) {}
+  try { defineGetter(Navigator.prototype, 'webdriver', () => false); } catch (_) {}
   try {
     defineGetter(Screen.prototype, 'width', () => SW);
     defineGetter(Screen.prototype, 'height', () => SH);
     defineGetter(Screen.prototype, 'availWidth', () => SW);
     defineGetter(Screen.prototype, 'availHeight', () => AH);
+    defineGetter(Screen.prototype, 'availLeft', () => 0);
+    defineGetter(Screen.prototype, 'availTop', () => 0);
     defineGetter(Screen.prototype, 'colorDepth', () => 24);
     defineGetter(Screen.prototype, 'pixelDepth', () => 24);
   } catch (_) {}
@@ -575,6 +556,43 @@ pub fn build_fingerprint_init_js(seed: &str) -> String {
   try { patchGL(window.WebGLRenderingContext && WebGLRenderingContext.prototype); } catch (_) {}
   try { patchGL(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype); } catch (_) {}
 
+  const patchReadPixels = (proto) => {
+    if (!proto || typeof proto.readPixels !== 'function') return;
+    const native = proto.readPixels;
+    const wrapped = function() {
+      const result = native.apply(this, arguments);
+      try {
+        const a = arguments;
+        if (a.length >= 7) {
+          const w = a[2] | 0;
+          const h = a[3] | 0;
+          const format = a[4];
+          const type = a[5];
+          const pixels = a[6];
+          const count = w * h;
+          if (pixels && w > 0 && h > 0 && count >= 16 && count <= 4096
+              && format === 6408 && type === 5121) {
+            const n = Math.min(12, count);
+            for (let i = 0; i < n; i++) {
+              const idx = ((WEBGL_SEED + Math.imul(i, 2654435761)) >>> 0) % count;
+              const off = idx * 4;
+              if (off + 3 < pixels.length) pixels[off] = (pixels[off] + 1) & 255;
+            }
+          }
+        }
+      } catch (_) {}
+      return result;
+    };
+    try { wrapped.toString = native.toString.bind(native); } catch (_) {}
+    try {
+      Object.defineProperty(proto, 'readPixels', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  };
+  try { patchReadPixels(window.WebGLRenderingContext && WebGLRenderingContext.prototype); } catch (_) {}
+  try { patchReadPixels(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype); } catch (_) {}
+
   const nativeGetImageData = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype.getImageData;
   const nativeToDataURL = window.HTMLCanvasElement && HTMLCanvasElement.prototype.toDataURL;
   const nativeToBlob = window.HTMLCanvasElement && HTMLCanvasElement.prototype.toBlob;
@@ -583,9 +601,9 @@ pub fn build_fingerprint_init_js(seed: &str) -> String {
       if (!d || !d.data || !d.width || !d.height) return;
       const pixels = d.width * d.height;
       if (pixels < 16 || d.data.length < 16) return;
-      const n = Math.min(6, pixels);
+      const n = Math.min(12, pixels);
       for (let i = 0; i < n; i++) {
-        const idx = (((CANVAS_SEED + i * 2654435761) >>> 0) % pixels) * 4;
+        const idx = (((CANVAS_SEED + Math.imul(i, 2654435761)) >>> 0) % pixels) * 4;
         d.data[idx] = (d.data[idx] + 1) & 255;
       }
     } catch (_) {}
@@ -646,16 +664,215 @@ pub fn build_fingerprint_init_js(seed: &str) -> String {
       });
     } catch (_) {}
   }
+  const nativeOffscreenGetImageData = window.OffscreenCanvasRenderingContext2D
+    && OffscreenCanvasRenderingContext2D.prototype.getImageData;
+  if (typeof nativeOffscreenGetImageData === 'function') {
+    try {
+      const wrapped = function() {
+        const d = nativeOffscreenGetImageData.apply(this, arguments);
+        noiseInto(d);
+        return d;
+      };
+      try { wrapped.toString = nativeOffscreenGetImageData.toString.bind(nativeOffscreenGetImageData); } catch (_) {}
+      Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  }
+
+  const patchOfflineAudio = (proto) => {
+    if (!proto || typeof proto.startRendering !== 'function') return;
+    const native = proto.startRendering;
+    const wrapped = function() {
+      const result = native.apply(this, arguments);
+      if (!result || typeof result.then !== 'function') return result;
+      return result.then((buffer) => {
+        try {
+          if (buffer && typeof buffer.getChannelData === 'function') {
+            const channels = Math.min(2, buffer.numberOfChannels || 0);
+            for (let ch = 0; ch < channels; ch++) {
+              const data = buffer.getChannelData(ch);
+              if (data && data.length) {
+                const n = Math.min(16, data.length);
+                for (let i = 0; i < n; i++) {
+                  const idx = ((AUDIO_SEED + Math.imul(i, 2654435761) + ch * 97) >>> 0) % data.length;
+                  data[idx] += (AUDIO_SEED & 1) ? 1e-7 : -1e-7;
+                }
+              }
+            }
+          }
+        } catch (_) {}
+        return buffer;
+      });
+    };
+    try { wrapped.toString = native.toString.bind(native); } catch (_) {}
+    try {
+      Object.defineProperty(proto, 'startRendering', {
+        value: wrapped, configurable: true, writable: true,
+      });
+    } catch (_) {}
+  };
+  try { patchOfflineAudio(window.OfflineAudioContext && OfflineAudioContext.prototype); } catch (_) {}
+  try { patchOfflineAudio(window.webkitOfflineAudioContext && webkitOfflineAudioContext.prototype); } catch (_) {}
 })();"##;
   js
-    .replace("__SW__", &s.0.to_string())
-    .replace("__SH__", &s.1.to_string())
-    .replace("__AH__", &s.2.to_string())
-    .replace("__HW__", &hw.to_string())
-    .replace("__MEM__", &mem.to_string())
+    .replace("__SW__", &profile.screen_w.to_string())
+    .replace("__SH__", &profile.screen_h.to_string())
+    .replace("__AH__", &profile.avail_h.to_string())
+    .replace("__HW__", &profile.hw.to_string())
+    .replace("__MEM__", &profile.mem.to_string())
     .replace("__GPU_VENDOR__", &gpu_vendor)
     .replace("__GPU_RENDERER__", &gpu_renderer)
-    .replace("__CANVAS_SEED__", &canvas_seed.to_string())
+    .replace("__LANG__", &language)
+    .replace("__CANVAS_SEED__", &profile.canvas_seed.to_string())
+    .replace("__WEBGL_SEED__", &profile.webgl_seed.to_string())
+    .replace("__AUDIO_SEED__", &profile.audio_seed.to_string())
+}
+
+pub fn fingerprint_locale_for_timezone(timezone: Option<&str>) -> &'static str {
+  let timezone = timezone.unwrap_or("").trim();
+  match timezone {
+    "Europe/London" => "en-GB",
+    "Europe/Berlin" => "de-DE",
+    "Europe/Paris" => "fr-FR",
+    "Asia/Tokyo" => "ja-JP",
+    "Asia/Shanghai" | "Asia/Chongqing" | "Asia/Harbin" | "Asia/Urumqi" => "zh-CN",
+    "Asia/Hong_Kong" => "zh-HK",
+    "Asia/Taipei" => "zh-TW",
+    "Asia/Singapore" => "en-SG",
+    "Australia/Sydney" | "Australia/Melbourne" => "en-AU",
+    "America/Mexico_City" => "es-MX",
+    "America/Sao_Paulo" => "pt-BR",
+    _ if timezone.starts_with("America/") => "en-US",
+    _ => "en-US",
+  }
+}
+
+struct FingerprintProfile {
+  screen_w: u32,
+  screen_h: u32,
+  avail_h: u32,
+  hw: u32,
+  mem: u32,
+  gpu_vendor: &'static str,
+  gpu_renderer: &'static str,
+  canvas_seed: u32,
+  webgl_seed: u32,
+  audio_seed: u32,
+  locale: &'static str,
+}
+
+fn fingerprint_profile(seed: &str, timezone: Option<&str>) -> FingerprintProfile {
+  let h = fingerprint_seed_hash(seed);
+  const LOW_SCREENS: &[(u32, u32, u32)] = &[
+    (1366, 768, 728),
+    (1280, 720, 680),
+    (1600, 900, 860),
+    (1440, 900, 860),
+    (1280, 800, 760),
+  ];
+  const MID_SCREENS: &[(u32, u32, u32)] = &[
+    (1920, 1080, 1040),
+    (1920, 1200, 1160),
+    (1680, 1050, 1010),
+    (1600, 900, 860),
+  ];
+  const HIGH_SCREENS: &[(u32, u32, u32)] = &[
+    (1920, 1080, 1040),
+    (2560, 1440, 1400),
+    (2560, 1600, 1560),
+    (3440, 1440, 1400),
+    (3840, 2160, 2120),
+    (3840, 1600, 1560),
+  ];
+  const LOW_GPUS: &[(&str, &str)] = &[
+    (
+      "Google Inc. (Intel)",
+      "ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (Intel)",
+      "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (Intel)",
+      "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (AMD)",
+      "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+  ];
+  const MID_GPUS: &[(&str, &str)] = &[
+    (
+      "Google Inc. (Intel)",
+      "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (NVIDIA)",
+      "ANGLE (NVIDIA, NVIDIA GeForce GT 1030 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (NVIDIA)",
+      "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (AMD)",
+      "ANGLE (AMD, AMD Radeon(TM) RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (AMD)",
+      "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+  ];
+  const HIGH_GPUS: &[(&str, &str)] = &[
+    (
+      "Google Inc. (NVIDIA)",
+      "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (NVIDIA)",
+      "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (AMD)",
+      "ANGLE (AMD, AMD Radeon(TM) RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+    (
+      "Google Inc. (AMD)",
+      "ANGLE (AMD, AMD Radeon(TM) RX 7800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    ),
+  ];
+  const LOW_HW: &[u32] = &[4, 4, 4, 2];
+  const MID_HW: &[u32] = &[6, 8, 8];
+  const HIGH_HW: &[u32] = &[12, 16, 20, 24];
+
+  let tier_pick = ((h >> 1) % 10) as u8;
+  let (screens, gpus, hws, mem) = match tier_pick {
+    0 | 1 => (LOW_SCREENS, LOW_GPUS, LOW_HW, 4u32),
+    2..=7 => (MID_SCREENS, MID_GPUS, MID_HW, 8u32),
+    _ => (HIGH_SCREENS, HIGH_GPUS, HIGH_HW, 8u32),
+  };
+  let screen = screens[((h >> 8) as usize) % screens.len()];
+  let gpu = gpus[((h >> 20) as usize) % gpus.len()];
+  let hw = hws[((h >> 28) as usize) % hws.len()];
+  let canvas_seed = (((h >> 32) as u32) ^ 0x9e37_79b9).wrapping_add(1).max(1);
+  let webgl_seed = (((h >> 40) as u32) ^ 0x85eb_ca6b).wrapping_add(1).max(1);
+  let audio_seed = (((h >> 48) as u32) ^ 0xc2b2_ae35).wrapping_add(1).max(1);
+
+  FingerprintProfile {
+    screen_w: screen.0,
+    screen_h: screen.1,
+    avail_h: screen.2,
+    hw,
+    mem,
+    gpu_vendor: gpu.0,
+    gpu_renderer: gpu.1,
+    canvas_seed,
+    webgl_seed,
+    audio_seed,
+    locale: fingerprint_locale_for_timezone(timezone),
+  }
 }
 
 pub fn parse_account_proxy(raw: &str) -> Result<Option<url::Url>, String> {
@@ -914,17 +1131,51 @@ pub fn windows_proxy_browser_args(proxy: &url::Url) -> String {
 }
 
 #[cfg(windows)]
+fn append_windows_language_arg(mut args: String, locale: Option<&str>) -> String {
+  if let Some(locale) = locale.map(str::trim).filter(|value| {
+    !value.is_empty()
+      && value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+  }) {
+    args.push_str(" --lang=");
+    args.push_str(locale);
+  }
+  args
+}
+
+#[cfg(windows)]
+pub fn windows_default_account_browser_args(locale: Option<&str>) -> String {
+  append_windows_language_arg(WINDOWS_DEFAULT_ACCOUNT_BROWSER_ARGS.to_string(), locale)
+}
+
+#[cfg(windows)]
+pub fn windows_proxy_browser_args_locale(proxy: &url::Url, locale: Option<&str>) -> String {
+  append_windows_language_arg(windows_proxy_browser_args(proxy), locale)
+}
+
+#[cfg(windows)]
 pub fn with_windows_account_proxy(
   builder: tauri::webview::WebviewBuilder<tauri::Wry>,
   proxy: Option<&url::Url>,
   app_id: &str,
 ) -> Result<tauri::webview::WebviewBuilder<tauri::Wry>, String> {
+  with_windows_account_proxy_locale(builder, proxy, app_id, None)
+}
+
+#[cfg(windows)]
+pub fn with_windows_account_proxy_locale(
+  builder: tauri::webview::WebviewBuilder<tauri::Wry>,
+  proxy: Option<&url::Url>,
+  app_id: &str,
+  locale: Option<&str>,
+) -> Result<tauri::webview::WebviewBuilder<tauri::Wry>, String> {
   let Some(proxy) = proxy else {
-    return Ok(builder.additional_browser_args(WINDOWS_DEFAULT_ACCOUNT_BROWSER_ARGS));
+    return Ok(builder.additional_browser_args(&windows_default_account_browser_args(locale)));
   };
   check_windows_proxy_overrides(app_id)?;
   let effective = crate::proxy_bridge::resolve_local_http_proxy(proxy)?;
-  Ok(builder.additional_browser_args(&windows_proxy_browser_args(&effective)))
+  Ok(builder.additional_browser_args(&windows_proxy_browser_args_locale(&effective, locale)))
 }
 
 #[cfg(windows)]

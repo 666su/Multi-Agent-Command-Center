@@ -9,9 +9,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::RwLock;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const POOL_FAILOVER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const PROXY_CONNECT_READ_TIMEOUT: Duration = Duration::from_secs(18);
+const PROXY_CONNECT_READ_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const POOL_FAIL_THRESHOLD: u8 = 2;
 const POOL_COOLDOWN: Duration = Duration::from_secs(60);

@@ -2361,12 +2361,6 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid: uuid.clone(),
     };
-    #[cfg(desktop)]
-    let fingerprint_js = platform::build_fingerprint_init_js(&format!(
-      "{}:{}",
-      key.provider_id.as_str(),
-      key.uuid
-    ));
     let sso_url =
       Url::parse("https://accounts.doubao.com/").map_err(|_| "小豆认证地址无效".to_string())?;
     let spec = resolve_provider(&key.provider_id)
@@ -2385,6 +2379,12 @@ impl SessionManager {
       let profile_dir = locked.app_data_dir.join("profiles").join(&uuid);
       (proxy_url, acc.timezone.clone(), profile_dir, acc)
     };
+
+    #[cfg(desktop)]
+    let fingerprint_js = platform::build_fingerprint_init_js(
+      &format!("{}:{}", key.provider_id.as_str(), key.uuid),
+      timezone.as_deref(),
+    );
 
     #[cfg(desktop)]
     {
@@ -2440,11 +2440,16 @@ impl SessionManager {
 
       #[cfg(windows)]
       {
+        let fingerprint_locale = platform::fingerprint_locale_for_timezone(timezone.as_deref());
         if let Some(ref upstream) = proxy_url {
           let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
-          builder = builder.additional_browser_args(&platform::windows_proxy_browser_args(&effective));
+          builder = builder.additional_browser_args(
+            &platform::windows_proxy_browser_args_locale(&effective, Some(fingerprint_locale)),
+          );
         } else {
-          builder = builder.additional_browser_args(platform::WINDOWS_DEFAULT_ACCOUNT_BROWSER_ARGS);
+          builder = builder.additional_browser_args(
+            &platform::windows_default_account_browser_args(Some(fingerprint_locale)),
+          );
         }
       }
 

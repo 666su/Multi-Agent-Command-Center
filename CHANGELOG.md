@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.15 — 2026-12-24
+
+- 修复：代理隧道握手较慢时，新建/重新登录的账号会一直卡在加载页并提示“页面加载超时”。把本地代理桥的握手读取超时从 18 秒延长到 45 秒（TCP 连接 12→20 秒），首次页面加载超时从 30 秒延长到 90 秒。
+- 指纹升级（每个账号长期稳定、不同账号对应不同机器）：
+  - 按账号生成完整机器档位：屏幕分辨率/可用区域、CPU 核心数、内存、Intel/AMD/NVIDIA GPU 型号和 WebGL 渲染器都来自同一档位，不再互相随机拼凑；
+  - 修正 `navigator.deviceMemory` 超过浏览器实际上限（8GB）的问题；
+  - 语言/地区跟随账号时区（美国账号为 en-US / en），并通过 WebView2 的 `--lang` 让页面语言、Accept-Language 和 JS 语言一致；
+  - 增加 OffscreenCanvas 噪声、WebGL readPixels 噪声、OfflineAudioContext 音频指纹噪声，并保留原有 Canvas/WebGL 指纹噪声；
+  - 浏览器版本保持真实 WebView2 版本，避免 UA 请求头和 JS 指纹互相矛盾。
+- 发布：Windows 安装包、便携版与 Android arm64 APK 更新到 0.9.15。
+
 ## 0.9.14 — 2026-12-24
 
 - 修复：Muse 页面出现「Something went wrong」且重试按钮只有图标时，应用识别不到页面错误、不会自动恢复。现在会识别图标式重试/刷新按钮，记录页面错误并立即自动重载；同时保留每 120 秒的一次恢复重试。

@@ -1937,11 +1937,12 @@ impl SessionManager {
     load_gen: Arc<AtomicU64>,
     desktop_bridge_js: &str,
   ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
-    let fingerprint_js = platform::build_fingerprint_init_js(&format!(
-      "{}:{}",
-      key.provider_id.as_str(),
-      key.uuid
-    ));
+    #[cfg(windows)]
+    let fingerprint_locale = platform::fingerprint_locale_for_timezone(timezone);
+    let fingerprint_js = platform::build_fingerprint_init_js(
+      &format!("{}:{}", key.provider_id.as_str(), key.uuid),
+      timezone,
+    );
     let popup_fingerprint_js = fingerprint_js.clone();
     let alive_nav = Arc::clone(&alive_flag);
     let mgr_for_nav = Arc::clone(self);
@@ -2251,6 +2252,11 @@ impl SessionManager {
         popup_builder
       };
       let popup_builder = popup_builder.initialization_script(&popup_fingerprint_js);
+      #[cfg(windows)]
+      let popup_builder =
+        popup_builder.additional_browser_args(&format!("--lang={fingerprint_locale}"));
+      #[cfg(not(windows))]
+      let popup_builder = popup_builder;
       #[cfg(target_os = "macos")]
       let popup_builder = popup_builder.user_agent(
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
@@ -2567,12 +2573,19 @@ impl SessionManager {
         &desktop_bridge_js,
     );
     #[cfg(windows)]
+    let fingerprint_locale = platform::fingerprint_locale_for_timezone(timezone.as_deref());
+    #[cfg(windows)]
     let webview = platform::create_windows_account_webview(
       &main_win, profile_dir, init_pos, init_size, || {
         if !alive_flag.load(Ordering::SeqCst) {
           return Err("该账号页面已关闭".to_string());
         }
-        platform::with_windows_account_proxy(build(), proxy_url.as_ref(), &app.config().identifier)
+        platform::with_windows_account_proxy_locale(
+          build(),
+          proxy_url.as_ref(),
+          &app.config().identifier,
+          Some(fingerprint_locale),
+        )
       },
     ).await?;
     #[cfg(not(windows))]
@@ -2606,7 +2619,7 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  const INITIAL_PROXY_LOAD_TIMEOUT_MS: u64 = 30_000;
+  const INITIAL_PROXY_LOAD_TIMEOUT_MS: u64 = 90_000;
 
   #[cfg(desktop)]
   fn spawn_fg_early_paint_probe(
