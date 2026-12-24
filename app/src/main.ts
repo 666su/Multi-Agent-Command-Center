@@ -483,6 +483,7 @@ type ModalMode =
       group?: GroupChatRecord;
       nameDraft: string;
       selectedMembers: AccountKey[];
+      teamMode?: boolean;
       error?: string;
       saving?: boolean;
     }
@@ -2879,6 +2880,7 @@ const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
 const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
 const DESKTOP_CHAT_SORT_MODE_KEY = "maam.desktop.chatSortMode";
+const DESKTOP_CHATS_LAYOUT_KEY = "maam.desktop.chatsLayout";
 const DESKTOP_CHAT_ORDER_KEY = "maam.desktop.chatOrder";
 const CHAT_LAST_TOUCH_MS_KEY = "maam.chat.lastTouchMs";
 const DESKTOP_SIDEBAR_LAYOUT_KEY = "maam_desktop_sidebar_layout_v1";
@@ -3606,6 +3608,7 @@ let groupTargetPopoverOpen = false;
 const groupTaskSummaryExpanded: Record<string, boolean> = {};
 let groupStoppingId = "";
 type DesktopChatSortMode = "manual" | "recent";
+type DesktopChatsLayout = "flat" | "team";
 function loadDesktopChatSortMode(): DesktopChatSortMode {
   try {
     return localStorage.getItem(DESKTOP_CHAT_SORT_MODE_KEY) === "manual" ? "manual" : "recent";
@@ -3616,6 +3619,18 @@ function loadDesktopChatSortMode(): DesktopChatSortMode {
 function saveDesktopChatSortMode(mode: DesktopChatSortMode): void {
   try {
     localStorage.setItem(DESKTOP_CHAT_SORT_MODE_KEY, mode);
+  } catch {}
+}
+function loadDesktopChatsLayout(): DesktopChatsLayout {
+  try {
+    return localStorage.getItem(DESKTOP_CHATS_LAYOUT_KEY) === "flat" ? "flat" : "team";
+  } catch {
+    return "team";
+  }
+}
+function saveDesktopChatsLayout(mode: DesktopChatsLayout): void {
+  try {
+    localStorage.setItem(DESKTOP_CHATS_LAYOUT_KEY, mode);
   } catch {}
 }
 function loadChatLastTouchMap(): Record<string, number> {
@@ -3733,6 +3748,7 @@ function applyChatOrderReorder(visibleIds: string[], reorderedVisible: string[])
 const desktopCollapsedGroups = new Set<string>(loadStringSetStorage(DESKTOP_COLLAPSED_GROUPS_KEY));
 const desktopPinnedIds = new Set<string>(loadStringSetStorage(DESKTOP_PINNED_IDS_KEY));
 let desktopChatSortMode: DesktopChatSortMode = loadDesktopChatSortMode();
+let desktopChatsLayout: DesktopChatsLayout = loadDesktopChatsLayout();
 let desktopChatOrder: string[] = loadDesktopChatOrder();
 let draggingChatEntryId: string | null = null;
 let draggingChatEntryPinned = false;
@@ -6819,7 +6835,133 @@ function getHomepageOrderedAccounts(state: ManagerSnapshot): AccountRecord[] {
   return entries.map((entry) => entry.account);
 }
 
+function renderDesktopChatsLayoutSwitch(): string {
+  return `
+    <div class="wx-chat-layout-switch" role="tablist" aria-label="${tHtml("会话列表布局")}">
+      <button class="wx-chat-filter-pill ${desktopChatsLayout === "flat" ? "active" : ""}" data-chat-layout="flat" role="tab" aria-selected="${desktopChatsLayout === "flat"}" type="button">${tHtml("全部会话")}</button>
+      <button class="wx-chat-filter-pill ${desktopChatsLayout === "team" ? "active" : ""}" data-chat-layout="team" role="tab" aria-selected="${desktopChatsLayout === "team"}" type="button">${tHtml("团队分组")}</button>
+      ${desktopChatsLayout === "team" ? `<span class="wx-chat-layout-spacer"></span><button class="wx-chat-filter-pill wx-chat-layout-add" data-desktop-quick-action="create-team" title="${tHtml("新建团队")}" type="button">${tHtml("+ 新建团队")}</button>` : ""}
+    </div>
+  `;
+}
+
+function desktopChatTeamMemberEntryId(member: AccountKey): string {
+  return member.providerId === "api" || member.providerId === "cli"
+    ? `ext:${member.uuid}`
+    : `acc:${member.providerId}:${member.uuid}`;
+}
+
+function renderDesktopChatsTeamBody(
+  state: ManagerSnapshot,
+  entries: Array<{ id: string; html: string }>,
+  hitsHtml: string,
+  q: string,
+  effectiveFilter: string
+): string {
+  const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+  const groupedIds = new Set<string>();
+  const teamSections: string[] = [];
+
+  for (const g of state.groupChats) {
+    const memberIds = g.members.map((member) => desktopChatTeamMemberEntryId(member));
+    for (const id of memberIds) groupedIds.add(id);
+    const memberEntries = memberIds
+      .map((id) => entryById.get(id))
+      .filter((entry): entry is { id: string; html: string } => Boolean(entry));
+    const nameMatches = !q || g.name.toLowerCase().includes(q);
+    const hasVisibleMember = memberEntries.length > 0;
+    if (q && !nameMatches && !hasVisibleMember) continue;
+    const filterShowsTeam = effectiveFilter === "all" || effectiveFilter === "group";
+    if (!filterShowsTeam && !hasVisibleMember) continue;
+    const collapseKey = `chat-team:${g.id}`;
+    const collapsed = desktopCollapsedGroups.has(collapseKey);
+    const unread = getUnreadCount(unreadKeyForGroup(g.id));
+    const needsAuth = groupHasNeedsAuth(g);
+    const memberCount = g.members.length;
+    const visibleCount = memberEntries.length;
+    const countText =
+      visibleCount !== memberCount && visibleCount > 0
+        ? t("{0} 个成员 · 当前显示 {1}", memberCount, visibleCount)
+        : t("{0} 个成员", memberCount);
+    teamSections.push(`
+      <section class="wx-team-section" data-team-id="${escapeHtml(g.id)}">
+        <div class="wx-team-header">
+          <button class="wx-team-toggle" data-toggle-desktop-group="${escapeHtml(collapseKey)}" title="${collapsed ? tHtml("展开团队") : tHtml("收起团队")}" aria-label="${collapsed ? tHtml("展开团队") : tHtml("收起团队")}" type="button">${collapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</button>
+          <div class="wx-team-main" data-select-group-id="${escapeHtml(g.id)}" role="button" tabindex="0" title="${tHtml("打开团队会话")}">
+            <div class="wx-chat-avatar wx-group-avatar-wrap">
+              ${renderGroupAvatarGrid(state, g, "mini")}
+              ${unread > 0 ? renderUnreadBadgeHtml(unread) : needsAuth ? `<span class="wx-presence-dot offline" title="${tHtml("部分成员需重新认证")}">!</span>` : ""}
+            </div>
+            <div class="wx-team-main-text">
+              <div class="wx-team-name">${escapeHtml(g.name)}</div>
+              <div class="wx-team-sub">${escapeHtml(countText)}</div>
+            </div>
+            <span class="wx-brand-tag group">${tHtml("团队")}</span>
+          </div>
+          <button class="wx-team-edit wx-row-op-btn" data-edit-team-id="${escapeHtml(g.id)}" title="${tHtml("编辑团队成员与名称")}" aria-label="${tHtml("编辑团队成员与名称")}" type="button">${ICON_EDIT}</button>
+        </div>
+        ${
+          collapsed
+            ? ""
+            : `<div class="wx-team-members">${
+                memberEntries.length > 0
+                  ? memberEntries.map((entry) => entry.html).join("")
+                  : `<div class="wx-contact-empty">${tHtml("当前分类下没有可见成员")}</div>`
+              }</div>`
+        }
+      </section>
+    `);
+  }
+
+  const ungroupedEntries = entries.filter(
+    (entry) =>
+      (entry.id.startsWith("acc:") || entry.id.startsWith("ext:")) &&
+      !groupedIds.has(entry.id)
+  );
+  const hasTeams = state.groupChats.length > 0;
+  const hintHtml = hasTeams
+    ? ""
+    : `
+      <div class="wx-team-empty-hint">
+        <div class="wx-team-empty-title">${tHtml("还没有团队")}</div>
+        <div class="wx-team-empty-desc">${tHtml("把账号按团队分组管理，展开团队即可看到成员账号。")}</div>
+        <button class="wx-pill-btn primary" data-desktop-quick-action="create-team" type="button">${tHtml("+ 新建团队")}</button>
+      </div>
+    `;
+  const ungroupedKey = "chat-team:ungrouped";
+  const ungroupedCollapsed = desktopCollapsedGroups.has(ungroupedKey);
+  const ungroupedSection =
+    ungroupedEntries.length > 0 || !hasTeams
+      ? `
+        <section class="wx-team-section wx-team-ungrouped">
+          <div class="wx-team-header wx-team-ungrouped-head">
+            <button class="wx-team-toggle" data-toggle-desktop-group="${escapeHtml(ungroupedKey)}" title="${ungroupedCollapsed ? tHtml("展开未分组账号") : tHtml("收起未分组账号")}" aria-label="${ungroupedCollapsed ? tHtml("展开未分组账号") : tHtml("收起未分组账号")}" type="button">${ungroupedCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</button>
+            <span class="wx-team-ungrouped-title">${tHtml("未分组账号")}</span>
+            <span class="wx-group-count">${ungroupedEntries.length}</span>
+          </div>
+          ${ungroupedCollapsed ? "" : `<div class="wx-team-members">${ungroupedEntries.map((entry) => entry.html).join("") || `<div class="wx-contact-empty">${tHtml("没有未分组账号")}</div>`}</div>`}
+        </section>
+      `
+      : "";
+  const hasVisibleContent =
+    teamSections.length > 0 || ungroupedEntries.length > 0 || Boolean(hitsHtml);
+  const noResultsHtml =
+    !hasVisibleContent && hasTeams
+      ? `<div class="wx-empty-col">
+          <div class="wx-empty-text">${tHtml("当前筛选下暂无团队或会话")}</div>
+          <div class="wx-empty-actions">
+            <button class="wx-pill-btn primary" data-chat-layout="flat" type="button">${tHtml("切换为全部会话")}</button>
+          </div>
+        </div>`
+      : "";
+  return `<div class="wx-chat-list wx-team-chat-list">${noResultsHtml}${hintHtml}${teamSections.join("")}${ungroupedSection}${hitsHtml}</div>`;
+}
+
 function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
+  return renderDesktopChatsLayoutSwitch() + renderDesktopChatsTabBody(state, query);
+}
+
+function renderDesktopChatsTabBody(state: ManagerSnapshot, query: string): string {
   const providerMap = new Map(state.providers.map((p) => [p.id, p]));
   const directChatMap = new Map<string, CueDirectChatRecord>();
   for (const dc of state.cueDirectChats ?? []) {
@@ -6840,7 +6982,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
 
   const entries: ChatEntry[] = [];
   const canDragChatRow = (isPinned: boolean) =>
-    !q && (isPinned || desktopChatSortMode === "manual");
+    desktopChatsLayout !== "team" && !q && (isPinned || desktopChatSortMode === "manual");
 
   if (effectiveFilter === "all" || effectiveFilter === "group") {
     for (const g of state.groupChats) {
@@ -7075,6 +7217,10 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         </div>
       `
       : "";
+
+  if (desktopChatsLayout === "team") {
+    return renderDesktopChatsTeamBody(state, entries, hitsHtml, q, effectiveFilter);
+  }
 
   if (entries.length === 0 && searchHits.length === 0) {
     if (effectiveFilter !== "all") {
@@ -12852,6 +12998,29 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const gModal = modal;
     const editing = Boolean(gModal.group);
     const saving = Boolean(gModal.saving);
+    const teamMode = Boolean(gModal.teamMode);
+    const modalTitle = editing
+      ? teamMode
+        ? t("编辑团队「{0}」", escapeHtml(gModal.group!.name))
+        : t("编辑「{0}」", escapeHtml(gModal.group!.name))
+      : teamMode
+        ? t("创建团队")
+        : t("创建群聊");
+    const namePlaceholder = teamMode
+      ? t("团队名称（如：Muse 团队 A）")
+      : t("群聊名称（如：产品头脑风暴）");
+    const pickerDesc = teamMode
+      ? t("选择加入团队的网页账号或 API / CLI 成员")
+      : t("选择参与群聊的网页账号或 API / CLI 成员");
+    const confirmText = saving
+      ? editing
+        ? t("保存中...")
+        : t("创建中...")
+      : editing
+        ? t("保存")
+        : teamMode
+          ? t("创建团队")
+          : t("创建群聊");
     const extAgents = state.externalAgents ?? [];
     const eligibleCount =
       state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
@@ -12998,10 +13167,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-modal-card">
-          <div class="modal-title">${editing ? t("编辑「{0}」", escapeHtml(gModal.group!.name)) : t("创建群聊")}</div>
-          <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
+          <div class="modal-title">${modalTitle}</div>
+          <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml(namePlaceholder)}" aria-label="${tHtml(teamMode ? "团队名称" : "群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
-            <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
+            <div class="modal-desc">${tHtml(pickerDesc)}</div>
             <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
           </div>
           <div class="group-member-picker">
@@ -13011,7 +13180,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${gModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(gModal.error))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
-            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving || gModal.selectedMembers.length === 0 ? "disabled" : ""}>${saving ? (editing ? t("保存中...") : t("创建中...")) : (editing ? t("保存") : t("创建群聊"))}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving || gModal.selectedMembers.length === 0 ? "disabled" : ""}>${confirmText}</button>
           </div>
         </div>
       </div>
@@ -17715,20 +17884,28 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
   `;
 }
 
-async function openCreateGroupModal(state: ManagerSnapshot): Promise<void> {
+async function openCreateGroupModal(
+  state: ManagerSnapshot,
+  teamMode = false
+): Promise<void> {
   await setModal({
     kind: "group",
-    nameDraft: t("群聊 {0}", state.groupChats.length + 1),
+    nameDraft: t(teamMode ? "团队 {0}" : "群聊 {0}", state.groupChats.length + 1),
     selectedMembers: [],
+    teamMode,
   });
 }
 
-async function openEditGroupModal(group: GroupChatRecord): Promise<void> {
+async function openEditGroupModal(
+  group: GroupChatRecord,
+  teamMode = false
+): Promise<void> {
   await setModal({
     kind: "group",
     group,
     nameDraft: group.name,
     selectedMembers: group.members.map((m) => ({ providerId: m.providerId, uuid: m.uuid })),
+    teamMode,
   });
 }
 
@@ -21191,6 +21368,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     showInlineNotice(t("已保存筛选栏设置"));
   });
 
+  document.querySelectorAll<HTMLElement>("[data-chat-layout]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.chatLayout === "team" ? "team" : "flat";
+      if (desktopChatsLayout === next) return;
+      desktopChatsLayout = next;
+      saveDesktopChatsLayout(next);
+      rerenderPreservingScroll();
+    });
+  });
+
   const desktopSearchInput = document.querySelector<HTMLInputElement>("#desktop-search-input");
   desktopSearchInput?.addEventListener("input", () => {
     desktopSearchQuery = desktopSearchInput.value;
@@ -21282,6 +21469,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       desktopQuickMenuOpen = false;
       if (action === "create-group") {
         await openCreateGroupModal(state);
+      } else if (action === "create-team") {
+        await openCreateGroupModal(state, true);
       } else if (action === "new-note") {
         await setModal({
           kind: "note-editor",
@@ -22394,6 +22583,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const g = state.groupChats.find((x) => x.id === gid);
       if (g) {
         await openEditGroupModal(g);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-edit-team-id]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const gid = btn.dataset.editTeamId;
+      const g = state.groupChats.find((x) => x.id === gid);
+      if (g) {
+        await openEditGroupModal(g, true);
       }
     });
   });

@@ -8113,6 +8113,134 @@ body,
   flex-direction: column;
 }
 
+.wx-chat-layout-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--wx-border);
+  background: var(--wx-list-bg);
+  flex-shrink: 0;
+}
+
+.wx-chat-layout-spacer {
+  flex: 1 1 auto;
+}
+
+.wx-chat-layout-add {
+  font-weight: 600;
+}
+
+.wx-team-chat-list {
+  gap: 0;
+}
+
+.wx-team-section {
+  border-bottom: 1px solid var(--wx-border);
+}
+
+.wx-team-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  background: rgba(127, 127, 127, 0.045);
+}
+
+.wx-team-toggle {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wx-text-sub);
+  cursor: pointer;
+}
+
+.wx-team-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wx-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wx-team-main-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wx-team-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-team-sub {
+  font-size: 10px;
+  color: var(--wx-text-sub);
+}
+
+.wx-team-edit {
+  flex: 0 0 auto;
+}
+
+.wx-team-members {
+  padding-left: 14px;
+  margin-left: 10px;
+  border-left: 2px solid var(--wx-border);
+}
+
+.wx-team-members .wx-chat-row {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.wx-team-empty-hint {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--wx-border);
+  background: var(--wx-list-bg);
+}
+
+.wx-team-empty-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wx-text);
+}
+
+.wx-team-empty-desc {
+  margin: 3px 0 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--wx-text-sub);
+}
+
+.wx-team-ungrouped-head {
+  background: transparent;
+}
+
+.wx-team-ungrouped-title {
+  flex: 1 1 auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wx-text-sub);
+}
+
 .wx-chat-row {
   display: flex;
   align-items: center;
