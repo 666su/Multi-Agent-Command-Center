@@ -2302,8 +2302,10 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
           const st = getComputedStyle(el);
           if (st.display === 'none' || st.visibility === 'hidden') return false;
         } catch (_) {}
-        const label = ((el.innerText || el.getAttribute('aria-label') || '') + '').trim();
-        return /^(?:重试|Try again|退出|Log out)$/i.test(label);
+        const label = ((el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '') + '').trim();
+        if (/^(?:重试|Try again|退出|Log out|刷新|重新加载|Reload|Refresh)$/i.test(label)) return true;
+        // Muse's newer error screen uses an icon-only refresh button.
+        return !label && Boolean(el.querySelector('svg, img'));
       });
       const isErrorScreen =
         /(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(getBodyText()) &&
@@ -3739,8 +3741,10 @@ pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, pro
       const bodyTxt = (document.body && document.body.innerText) || '';
       const hasRetryBtn = Array.from(document.querySelectorAll('button, a, [role="button"]')).some((el) => {
         if (!isVisibleEl(el, 16, 12)) return false;
-        const label = ((el.innerText || el.getAttribute('aria-label') || '') + '').trim();
-        return /^(?:重试|Try again|退出|Log out)$/i.test(label);
+        const label = ((el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '') + '').trim();
+        if (/^(?:重试|Try again|退出|Log out|刷新|重新加载|Reload|Refresh)$/i.test(label)) return true;
+        // Muse's newer error screen uses an icon-only refresh button.
+        return !label && Boolean(el.querySelector('svg, img'));
       });
       if (/^\/blocked\b/.test(path) || (/(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(bodyTxt) && hasRetryBtn)) {
         return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请检查代理或清理重登' });

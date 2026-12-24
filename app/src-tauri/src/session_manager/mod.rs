@@ -2599,6 +2599,7 @@ impl SessionManager {
 
   pub fn set_ui_language(&self, english: bool) {
     self.ui_english.store(english, Ordering::Relaxed);
+    crate::welfare::set_ui_language(english);
   }
 
   fn notification_text<'a>(&self, chinese: &'a str, english: &'a str) -> &'a str {
@@ -3326,7 +3327,7 @@ impl SessionManager {
     if account.proxy_pool_id.is_none()
       && account.proxy_via_relay
       && !resolved_single.trim().is_empty()
-      && store.settings.relay_proxy.enabled
+      && (store.settings.relay_proxy.enabled || account.proxy_relay_url.is_some())
     {
       if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
         let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
@@ -3339,16 +3340,24 @@ impl SessionManager {
         return Ok(Some(local_url));
       }
       #[cfg(any(desktop, mobile))]
-      if crate::singbox_sidecar::resolve_relay_outbound(
-        &store.settings.relay_proxy,
-        &store.proxy_pools,
-      )
-      .is_some()
+      if account.proxy_relay_url.is_some()
+        || crate::singbox_sidecar::resolve_relay_outbound(
+          &store.settings.relay_proxy,
+          &store.proxy_pools,
+        )
+        .is_some()
       {
         return Err("中转链式代理未就绪，已阻止绕过中转直连".to_string());
       }
     }
-    platform::parse_account_proxy(&resolved_single)
+    let parsed = platform::parse_account_proxy(&resolved_single)?;
+    if account.proxy_skip_system_proxy {
+      if let Some(ref upstream) = parsed {
+        let local_url = crate::proxy_bridge::resolve_local_http_proxy_direct(upstream)?;
+        return Ok(Some(local_url));
+      }
+    }
+    Ok(parsed)
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -3457,13 +3466,14 @@ impl SessionManager {
   fn sync_chained_account_routes(store: &AccountsStoreFile) {
     for acc in &store.accounts {
       if acc.proxy_pool_id.is_none() && acc.proxy_via_relay {
-        let urls: Vec<Url> = if store.settings.relay_proxy.enabled {
-          crate::singbox_sidecar::get_chained_account_proxy(&acc.uuid)
-            .into_iter()
-            .collect()
-        } else {
-          Vec::new()
-        };
+        let urls: Vec<Url> =
+          if store.settings.relay_proxy.enabled || acc.proxy_relay_url.is_some() {
+            crate::singbox_sidecar::get_chained_account_proxy(&acc.uuid)
+              .into_iter()
+              .collect()
+          } else {
+            Vec::new()
+          };
         crate::proxy_bridge::update_account_pool_route_if_present(
           &acc.uuid,
           "__relay_chain__",
@@ -4010,6 +4020,12 @@ impl SessionManager {
       #[cfg(target_os = "macos")]
       platform::detach_macos_navigation_delegate(&wv);
       let _ = wv.close();
+    }
+    #[cfg(target_os = "macos")]
+    if !platform::macos_supports_persistent_data_stores() {
+      if let Ok(parsed_uuid) = Uuid::parse_str(&entry.account_key.uuid) {
+        platform::unregister_macos13_webview_store(parsed_uuid);
+      }
     }
   }
 

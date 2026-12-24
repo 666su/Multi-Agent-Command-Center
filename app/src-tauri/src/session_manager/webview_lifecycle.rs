@@ -2436,9 +2436,12 @@ impl SessionManager {
     #[cfg(target_os = "macos")]
     {
       let _ = profile_dir;
-      builder = builder
-        .data_store_identifier(*parsed_uuid.as_bytes())
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15");
+      builder = if platform::macos_supports_persistent_data_stores() {
+        builder.data_store_identifier(*parsed_uuid.as_bytes())
+      } else {
+        builder.incognito(true)
+      }
+      .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15");
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -2722,6 +2725,8 @@ impl SessionManager {
     let uses_proxy = proxy_url.is_some();
 
     platform::verify_desktop_profile_binding(webview, uuid, &profile_dir).await?;
+    #[cfg(target_os = "macos")]
+    platform::hydrate_macos13_webview_cookies(app, webview, uuid, true).await;
     #[cfg(windows)]
     self
       .flush_deferred_windows_cookies_to_webview(key, &profile_dir, webview)
@@ -4714,9 +4719,12 @@ impl SessionManager {
         })
       });
       #[cfg(target_os = "macos")]
-      let builder = builder
-        .data_store_identifier(*parsed_uuid.as_bytes())
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15");
+      let builder = if platform::macos_supports_persistent_data_stores() {
+        builder.data_store_identifier(*parsed_uuid.as_bytes())
+      } else {
+        builder.incognito(true)
+      }
+      .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15");
       #[cfg(not(target_os = "macos"))]
       let builder = builder.data_directory(profile_dir.clone());
       builder
@@ -4741,6 +4749,8 @@ impl SessionManager {
       {
         return;
       }
+      #[cfg(target_os = "macos")]
+      platform::hydrate_macos13_webview_cookies(&app, &temp_wv, parsed_uuid, false).await;
       if temp_wv.navigate(meta_url).is_err() {
         return;
       }

@@ -12,6 +12,8 @@
       alias_updated_at_ms: 0,
       proxy_url: None,
       proxy_via_relay: false,
+      proxy_relay_url: None,
+      proxy_skip_system_proxy: false,
       proxy_pool_id: None,
       proxy_pool_node_id: None,
       proxy_session_nonce: None,
