@@ -1180,13 +1180,17 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                             return@runOnUiThread
                         }
 
+                        // Must match the authority declared in AndroidManifest.xml
+                        // (${applicationId}.downloadprovider); the cache-path entry in
+                        // maam_download_paths.xml exposes cacheDir/updates to this provider.
                         val apkUri = FileProvider.getUriForFile(
                             activity,
-                            "${activity.packageName}.fileprovider",
+                            "${activity.packageName}.downloadprovider",
                             targetFile,
                         )
                         val installIntent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(apkUri, "application/vnd.android.package-archive")
+                            clipData = ClipData.newRawUri("apk", apkUri)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         activity.startActivity(installIntent)
