@@ -462,6 +462,8 @@ function resetAccountForm() {
   $('acc-tags').value = '';
   $('acc-timezone').value = '';
   $('acc-proxy').value = '';
+  $('acc-proxy').dataset.changed = 'false';
+  $('acc-proxy').placeholder = '代理（可选，http/socks5）';
   $('acc-profile').value = '';
   $('secret-list').innerHTML = '<div class="hint">保存账号后可添加凭证。</div>';
   renderAccountList();
@@ -479,6 +481,8 @@ function fillAccountForm(account) {
   $('acc-tags').value = (account.tags || []).join(', ');
   $('acc-timezone').value = account.timezone || '';
   $('acc-proxy').value = account.proxy_url || '';
+  $('acc-proxy').dataset.changed = 'false';
+  $('acc-proxy').placeholder = account.has_proxy ? '已保存代理；输入新地址替换，清空后保存删除' : '代理（可选，http/socks5）';
   $('acc-profile').value = account.profile_dir || '';
   const secrets = account.secretNames || [];
   $('secret-list').innerHTML = secrets.length
@@ -504,6 +508,8 @@ $('btn-new-account').addEventListener('click', () => resetAccountForm());
 $('account-search').addEventListener('input', (event) => { state.search = event.target.value.trim(); renderAccountList(); });
 $('acc-platform').addEventListener('change', updateAuthOptions);
 
+$('acc-proxy').addEventListener('input', () => { $('acc-proxy').dataset.changed = 'true'; });
+
 $('account-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try {
@@ -520,6 +526,8 @@ $('account-form').addEventListener('submit', async (event) => {
     };
     let account;
     if (state.editingAccountId) {
+      if ($('acc-proxy').dataset.changed !== 'true') delete body.proxyUrl;
+      else body.replaceProxy = true;
       account = await api(`/api/accounts/${state.editingAccountId}`, { method: 'PATCH', body });
       toast('账号已保存');
     } else {

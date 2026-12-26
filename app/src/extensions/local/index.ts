@@ -1,3 +1,4 @@
+import { renderOffice, bindOffice } from "../../office";
 import type {
   DesktopExtension,
   DesktopExtensionContext,
@@ -18,6 +19,7 @@ const KEY_TOKEN = "mcc.commandCenter.token";
 const DEFAULT_URL = "http://YOUR_SERVER/";
 
 let showConfig = false;
+let showOffice = false;
 
 function getUrl(): string {
   try {
@@ -72,11 +74,13 @@ const tab: DesktopExtensionTab = {
   fullWidthStage: true,
   renderList: () => "",
   renderStage: (ctx) => {
-    if (showConfig || !getToken()) return configPanel(ctx);
+    const navigation = `<div style="display:flex;gap:8px;padding:6px 4px;"><button type="button" id="mcc-cc-office-toggle" class="ghost-icon-btn">${showOffice ? "任务中心" : "3D 办公室"}</button></div>`;
+    if (showOffice) return navigation + renderOffice(ctx.snapshot);
+    if (showConfig || !getToken()) return navigation + configPanel(ctx);
     const esc = ctx.escapeHtml;
     const url = esc(buildFrameUrl());
     const host = esc(getUrl());
-    return `
+    return navigation + `
       <div style="display:flex;flex-direction:column;height:100%;min-height:70vh;gap:8px;">
         <div style="display:flex;align-items:center;gap:10px;padding:2px 4px;">
           <span style="font-weight:700;">指挥中心</span>
@@ -88,6 +92,7 @@ const tab: DesktopExtensionTab = {
       </div>`;
   },
   onPlusClick: (ctx) => {
+    showOffice = false;
     showConfig = true;
     ctx.rerender();
   },
@@ -96,7 +101,13 @@ const tab: DesktopExtensionTab = {
 const extension: DesktopExtension = {
   id: "command-center",
   desktopTabs: [tab],
+  preservedInputIds: ["mcc-office-draft", "mcc-office-search"],
   bindEvents(ctx) {
+    document.querySelector("#mcc-cc-office-toggle")?.addEventListener("click", () => {
+      showOffice = !showOffice;
+      ctx.rerender();
+    });
+    if (ctx.sendOfficeMessage) bindOffice(ctx.snapshot, ctx.rerender, ctx.sendOfficeMessage, ctx.openOfficeGroup);
     const save = document.querySelector<HTMLButtonElement>("#mcc-cc-save");
     save?.addEventListener("click", () => {
       const url = (document.querySelector<HTMLInputElement>("#mcc-cc-url")?.value || "").trim() || DEFAULT_URL;

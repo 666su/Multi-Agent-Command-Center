@@ -1,13 +1,32 @@
 import { now, uid, parseJson, toJson } from './util.js';
 import { getPlatform, PLATFORMS } from './platforms.js';
-import { protectSecret } from './vault.js';
+import { protectSecret, protectField, unprotectField } from './vault.js';
 
 const AUTH_METHODS = new Set(['api-key', 'oauth', 'browser-profile', 'agent-bridge', 'local-session', 'other']);
+
+function publicProxy(value) {
+  if (!value) return null;
+  try {
+    const plain = unprotectField(value);
+    const parsed = new URL(plain);
+    if (!parsed.hostname) return null;
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    // Unknown or unreadable syntax must never leak credentials.
+    return null;
+  }
+}
 
 export function serializeAccount(row, secretNames = []) {
   if (!row) return null;
   return {
     ...row,
+    proxy_url: publicProxy(row.proxy_url),
+    has_proxy: Boolean(row.proxy_url),
     enabled: !!row.enabled,
     groups: parseJson(row.groups, []),
     tags: parseJson(row.tags, []),
@@ -58,7 +77,7 @@ export function createAccount(db, input) {
     toJson(Array.isArray(input.groups) ? input.groups : []),
     toJson(Array.isArray(input.tags) ? input.tags : []),
     toJson(Array.isArray(input.capabilities) && input.capabilities.length ? input.capabilities : platform.capabilities),
-    input.proxyUrl ? String(input.proxyUrl) : null,
+    input.proxyUrl ? protectField(String(input.proxyUrl)) : null,
     input.timezone ? String(input.timezone) : null,
     input.profileDir ? String(input.profileDir) : null,
     input.credentialRef ? String(input.credentialRef) : null,
@@ -78,7 +97,13 @@ export function updateAccount(db, id, patch) {
   if (patch.groups !== undefined) set('groups', toJson(Array.isArray(patch.groups) ? patch.groups : []));
   if (patch.tags !== undefined) set('tags', toJson(Array.isArray(patch.tags) ? patch.tags : []));
   if (patch.capabilities !== undefined) set('capabilities', toJson(Array.isArray(patch.capabilities) ? patch.capabilities : []));
-  if (patch.proxyUrl !== undefined) set('proxy_url', patch.proxyUrl ? String(patch.proxyUrl) : null);
+  if (patch.proxyUrl !== undefined) {
+    const supplied = patch.proxyUrl ? String(patch.proxyUrl) : null;
+    // Saving an unchanged masked value must not erase stored credentials.
+    if (supplied === null || supplied !== publicProxy(existing.proxy_url) || patch.replaceProxy === true) {
+      set('proxy_url', supplied ? protectField(supplied) : null);
+    }
+  }
   if (patch.timezone !== undefined) set('timezone', patch.timezone ? String(patch.timezone) : null);
   if (patch.profileDir !== undefined) set('profile_dir', patch.profileDir ? String(patch.profileDir) : null);
   if (patch.status !== undefined) set('status', String(patch.status));

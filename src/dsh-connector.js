@@ -1,5 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { StringDecoder } from 'node:string_decoder';
+
+const MAX_ACP_FRAME_CHARS = 8 * 1024 * 1024;
 
 /**
  * Minimal ACP (Agent Client Protocol) client for the installed DSH runtime.
@@ -14,6 +17,8 @@ export class DshConnector extends EventEmitter {
     this.onPermission = onPermission;
     this.child = null;
     this.buffer = '';
+    this.decoder = new StringDecoder('utf8');
+    this.discardingFrame = false;
     this.nextId = 1;
     this.pending = new Map();
     this.closed = false;
@@ -55,12 +60,22 @@ export class DshConnector extends EventEmitter {
   }
 
   _onData(chunk) {
-    this.buffer += chunk.toString('utf8');
+    this.buffer += this.decoder.write(chunk);
+    if (this.discardingFrame) {
+      const end = this.buffer.indexOf('\n');
+      if (end < 0) { this.buffer = ''; return; }
+      this.buffer = this.buffer.slice(end + 1);
+      this.discardingFrame = false;
+    }
     let idx;
     while ((idx = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, idx).trim();
       this.buffer = this.buffer.slice(idx + 1);
       if (!line) continue;
+      if (line.length > MAX_ACP_FRAME_CHARS) {
+        this.emit('stderr', 'ACP frame exceeded size limit\n');
+        continue;
+      }
       let msg;
       try {
         msg = JSON.parse(line);
@@ -68,7 +83,12 @@ export class DshConnector extends EventEmitter {
         this.emit('stderr', `non-JSON stdout line: ${line.slice(0, 300)}\n`);
         continue;
       }
-      this._onMessage(msg);
+      if (msg && typeof msg === 'object' && !Array.isArray(msg)) this._onMessage(msg);
+    }
+    if (this.buffer.length > MAX_ACP_FRAME_CHARS) {
+      this.buffer = '';
+      this.discardingFrame = true;
+      this.emit('stderr', 'ACP frame exceeded size limit\n');
     }
   }
 
@@ -116,7 +136,9 @@ export class DshConnector extends EventEmitter {
       }
       this._send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `method not supported: ${msg.method}` } });
     } catch (err) {
-      this._send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: String(err?.message || err) } });
+      if (!this.closed) {
+        try { this._send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: String(err?.message || err) } }); } catch { /* runtime exited */ }
+      }
     }
   }
 

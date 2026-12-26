@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { DshConnector } from './dsh-connector.js';
 import { getSetting } from './db.js';
+import { protectField, unprotectField } from './vault.js';
 import { getAgent, listAgents, resolveDshPath, updateAgent } from './agents.js';
 import { snapshotWorkspace, diffSnapshots, resolveTaskWorkspace, normalizeAllowedRoots } from './workspace.js';
 import { replaceArtifacts, listArtifacts } from './artifacts.js';
@@ -64,11 +65,19 @@ export class TaskEngine {
   }
 
   recoverInterrupted() {
-    const rows = this.db.prepare("SELECT id FROM tasks WHERE status IN ('assigned','running','waiting')").all();
+    const rows = this.db.prepare("SELECT id, status FROM tasks WHERE status IN ('assigned','running','waiting','reviewing')").all();
     for (const row of rows) {
       this.updateTaskFields(row.id, { status: 'failed', error: 'server restarted while task was running', finished_at: now() });
       this.appendEvent(row.id, 'error', { message: 'server restarted while task was running' });
-      this.appendEvent(row.id, 'status', { from: 'running', to: 'failed', reason: 'server-restart' });
+      this.appendEvent(row.id, 'status', { from: row.status, to: 'failed', reason: 'server-restart' });
+    }
+    // No previous in-memory ACP permission waiter survives a restart.
+    for (const row of this.db.prepare("SELECT id, task_id FROM approvals WHERE status = 'pending'").all()) {
+      this.db.prepare("UPDATE approvals SET status = 'rejected', decision = 'server-restart', decided_at = ? WHERE id = ?").run(now(), row.id);
+      const entry = this.pendingApprovals.get(row.id);
+      this.pendingApprovals.delete(row.id);
+      entry?.resolve(null);
+      this.appendEvent(row.task_id, 'approval', { approvalId: row.id, decision: 'reject', reason: 'server-restart' });
     }
   }
 
@@ -130,6 +139,12 @@ export class TaskEngine {
       const account = this.db.prepare('SELECT id FROM accounts WHERE id = ?').get(input.accountId);
       if (!account) throw new Error('account not found');
     }
+    const dependencies = input.dependencies ?? [];
+    if (!Array.isArray(dependencies) || dependencies.some(id => typeof id !== 'string' || !id.trim())) throw new Error('dependencies must be an array of task IDs');
+    const dependencyIds = [...new Set(dependencies)];
+    for (const id of dependencyIds) {
+      if (!this.getTaskRow(id)) throw new Error('dependency task not found');
+    }
     const taskId = uid('task');
     const workspaceRoot = this.config.workspaceRoot;
     const tasksRoot = this.config.tasksRoot;
@@ -142,14 +157,14 @@ export class TaskEngine {
     });
     const provider = input.provider || agent?.config?.provider || this.settings.get('dsh.provider', 'deepseek-account');
     const model = input.model || agent?.config?.model || this.settings.get('dsh.model', 'deepseek-flash');
-    const title = String(input.title || '').trim() || prompt.split('\n')[0].slice(0, 60);
+    const title = redactString(String(input.title || '').trim() || prompt.split('\n')[0]).slice(0, 60);
     const t = now();
     this.db.prepare(`INSERT INTO tasks(id, title, prompt, status, agent_id, account_id, workspace, provider, model,
         reasoning_effort, approval_policy, priority, parent_id, dependencies, permissions, created_at, updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      taskId, title, prompt, 'queued', input.agentId || null, input.accountId || null, workspace,
+      taskId, title, protectField(prompt), 'queued', input.agentId || null, input.accountId || null, workspace,
       provider || null, model || null, input.reasoningEffort || null, approvalPolicy,
-      Number(input.priority) || 0, input.parentId || null, toJson(input.dependencies || []),
+      Number(input.priority) || 0, input.parentId || null, toJson(dependencyIds),
       toJson(input.permissions || { workspaceOnly: true }), t, t,
     );
     this.appendEvent(taskId, 'created', {
@@ -186,12 +201,14 @@ export class TaskEngine {
   }
 
   pickAgent(task) {
+    const dependencies = parseJson(task.dependencies, null);
+    if (!Array.isArray(dependencies) || dependencies.some(id => this.getTaskRow(id)?.status !== 'succeeded')) return null;
     const active = new Map();
     for (const ctx of this.running.values()) {
       active.set(ctx.agentId, (active.get(ctx.agentId) || 0) + 1);
     }
     const usable = (agent) => {
-      if (!agent || !agent.enabled) return false;
+      if (!agent || !agent.enabled || agent.type !== 'dsh') return false;
       if (['disabled', 'error'].includes(agent.status)) return false;
       if ((active.get(agent.id) || 0) >= (agent.concurrency || 1)) return false;
       return true;
@@ -270,9 +287,13 @@ export class TaskEngine {
       if (ctx.cancelRequested) {
         connector.cancel(ctx.sessionId);
       }
-      const promptResult = await connector.prompt(ctx.sessionId, task.prompt);
+      const promptResult = await connector.prompt(ctx.sessionId, unprotectField(task.prompt));
       if (timeoutTimer) clearTimeout(timeoutTimer);
       timeoutTimer = null;
+      if (ctx.timedOut) {
+        this.setStatus(taskId, 'failed', { error: 'task timed out' });
+        return;
+      }
       if (ctx.cancelRequested || promptResult?.stopReason === 'cancelled') {
         this.setStatus(taskId, 'cancelled', { error: ctx.cancelRequested ? 'cancelled by user' : 'cancelled by runtime' });
         this.appendEvent(taskId, 'cancelled', { stopReason: promptResult?.stopReason || 'cancelled' });
@@ -282,7 +303,7 @@ export class TaskEngine {
       const changed = diffSnapshots(before, after);
       const artifacts = replaceArtifacts(this.db, taskId, task.workspace, changed);
       const resultText = ctx.messageText.trim();
-      this.setStatus(taskId, 'succeeded', { result: truncate(resultText || '(no assistant text)', 20000), error: null });
+      this.setStatus(taskId, 'succeeded', { result: protectField(truncate(resultText || '(no assistant text)', 20000)), error: null });
       this.appendEvent(taskId, 'result', {
         stopReason: promptResult?.stopReason || 'end_turn',
         result: truncate(resultText || '(no assistant text)', 20000),
@@ -306,6 +327,7 @@ export class TaskEngine {
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       ctx.finished = true;
+      this.rejectPendingForTask(taskId);
       try {
         if (ctx.sessionId && ctx.connector && !ctx.connector.closed) {
           await Promise.race([
@@ -349,17 +371,19 @@ export class TaskEngine {
   }
 
   async handlePermission(task, ctx, params) {
-    const options = params.options || [];
-    const allow = options.find((o) => o.kind === 'allow_once') || options[0];
-    const reject = options.find((o) => o.kind === 'reject_once') || options[1];
+    const options = Array.isArray(params?.options) ? params.options.filter(o => o && typeof o.optionId === 'string' && o.optionId) : [];
+    const allow = options.find((o) => o.kind === 'allow_once');
+    const reject = options.find((o) => o.kind === 'reject_once');
+    if (ctx.finished || ctx.cancelRequested || ctx.timedOut) return null;
     const summary = redactString(truncate(JSON.stringify({
       toolCall: params.toolCall || null,
       options: options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
     }), 4000));
     if (task.approval_policy === 'auto') {
-      this.appendEvent(task.id, 'permission', { auto: true, decision: 'allow-once', summary });
-      appendAudit(this.db, { action: 'approval.auto', target: task.id, detail: { toolCall: params.toolCall?.toolCallId || null } });
-      return allow?.optionId || null;
+      const decision = allow ? 'allow-once' : 'reject';
+      this.appendEvent(task.id, 'permission', { auto: true, decision, summary });
+      appendAudit(this.db, { action: 'approval.auto', target: task.id, detail: { decision, toolCall: params.toolCall?.toolCallId || null } });
+      return allow?.optionId || reject?.optionId || null;
     }
     const approvalId = uid('apr');
     this.db.prepare(`INSERT INTO approvals(id, task_id, request_id, kind, summary, options, status, created_at)
@@ -387,7 +411,9 @@ export class TaskEngine {
     if (!row) throw new Error('approval not found');
     if (row.status !== 'pending') throw new Error(`approval already ${row.status}`);
     const entry = this.pendingApprovals.get(approvalId);
+    if (!entry) throw new Error('approval no longer has an active runtime');
     const allow = decision === 'allow';
+    if (allow && !entry.allowId) throw new Error('runtime did not offer single-use approval');
     const status = allow ? 'allowed' : 'rejected';
     this.db.prepare('UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE id = ?')
       .run(status, allow ? 'allow-once' : 'reject-once', now(), approvalId);
@@ -396,7 +422,7 @@ export class TaskEngine {
       try { entry.resolve(allow ? entry.allowId : entry.rejectId); } catch { /* ignore */ }
     }
     const task = this.getTaskRow(row.task_id);
-    if (task && task.status === 'waiting') {
+    if (task && task.status === 'waiting' && ![...this.pendingApprovals.values()].some(p => p.taskId === row.task_id)) {
       try { this.setStatus(task.id, 'running', {}); } catch { /* ignore */ }
     }
     this.appendEvent(row.task_id, 'approval', { approvalId, decision: allow ? 'allow' : 'reject' });
@@ -483,7 +509,7 @@ export class TaskEngine {
     const artifacts = listArtifacts(this.db, taskId);
     const approvals = this.db.prepare('SELECT * FROM approvals WHERE task_id = ? ORDER BY created_at').all(taskId)
       .map((a) => ({ ...a, options: parseJson(a.options, []) }));
-    return { ...task, dependencies: parseJson(task.dependencies, []), permissions: parseJson(task.permissions, {}), events, artifacts, approvals };
+    return { ...task, prompt: unprotectField(task.prompt), result: unprotectField(task.result), dependencies: parseJson(task.dependencies, []), permissions: parseJson(task.permissions, {}), events, artifacts, approvals };
   }
 
   listTasks(query = {}) {
@@ -491,6 +517,7 @@ export class TaskEngine {
     if (query.status) rows = rows.filter((t) => t.status === query.status);
     if (query.agentId) rows = rows.filter((t) => t.agent_id === query.agentId);
     if (query.accountId) rows = rows.filter((t) => t.account_id === query.accountId);
+    rows = rows.map(t => ({ ...t, prompt: unprotectField(t.prompt), result: unprotectField(t.result) }));
     const q = String(query.q || '').trim().toLowerCase();
     if (q) rows = rows.filter((t) => `${t.title} ${t.prompt}`.toLowerCase().includes(q));
     return rows;
