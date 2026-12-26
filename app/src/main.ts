@@ -3867,6 +3867,45 @@ function patchDesktopUnreadBadgesInDom(state: ManagerSnapshot | null): void {
   }
 }
 
+/** Submit only to the current authenticated Muse identity; never switch IDs implicitly. */
+async function sendOfficeDirectMessage(member: AccountKey, content: string): Promise<boolean> {
+  if (!snapshot || modal.kind !== "none" || snapshot.conflicts.length > 0 || cueDirectSending || member.providerId !== "muse") return false;
+  const account = snapshot.accounts.find(a=>a.providerId===member.providerId&&a.uuid===member.uuid);
+  if (!account || account.authState !== "authenticated" || !content.trim() ||
+      (typeof account.cookieExpiresAtMs==="number" && account.cookieExpiresAtMs<=Date.now()) ||
+      !snapshot.providers.some(p=>p.id===member.providerId&&p.enabled) ||
+      snapshot.accountErrors?.some(e=>e.providerId===member.providerId&&e.uuid===member.uuid)) return false;
+  return callCommand("send_direct_message", {providerId:member.providerId,uuid:member.uuid,content});
+}
+
+/** Enter the existing group workflow, preserving its approvals, mute rules and routing. */
+async function openOfficeGroup(groupId: string): Promise<void> {
+  if (!snapshot || modal.kind !== "none" || !snapshot.groupChats.some(g=>g.id===groupId)) return;
+  if (snapshot.conflicts.length > 0) {
+    snapshot = { ...snapshot, notice: t("请先处理 UUID 归属冲突后再继续操作") };
+    rerenderPreservingScroll();
+    return;
+  }
+  clearUnreadForTarget(unreadKeyForGroup(groupId));
+  viewMode = "groups";
+  if (isMobilePlatform(snapshot.platform)) {
+    mobileTab = "messages";
+    mobileGroupListOpen = false;
+    mobileGroupToolsOpen = false;
+    mobileQuickMenuOpen = false;
+  } else {
+    changeDesktopTab("chats");
+    desktopQuickMenuOpen = false;
+    if (desktopSplitViewMode === "right") {
+      desktopSplitViewMode = "both";
+      saveDesktopSplitSocialState();
+    }
+    syncDesktopOverlayActive();
+  }
+  forceChatScrollBottomKeys.add(`group:${groupId}`);
+  await callCommand("select_group_chat", { groupId });
+}
+
 function buildDesktopExtensionContext(state: ManagerSnapshot): DesktopExtensionContext {
   return {
     snapshot: state,
@@ -3897,7 +3936,8 @@ function buildDesktopExtensionContext(state: ManagerSnapshot): DesktopExtensionC
       rerenderPreservingScroll();
     },
     rerender: rerenderPreservingScroll,
-    sendOfficeMessage: (member, content) => callCommand("send_direct_message", { providerId: member.providerId, uuid: member.uuid, content }),
+    sendOfficeMessage: sendOfficeDirectMessage,
+    openOfficeGroup,
     syncOverlay: syncDesktopOverlayActive,
     async closeHostModal() {
       await setModal({ kind: "none" });
@@ -20916,7 +20956,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     mobileMccOffice = !mobileMccOffice;
     render();
   });
-  if (snapshot && mobileMccOffice) bindOffice(snapshot, render, (member, content) => callCommand("send_direct_message", { providerId: member.providerId, uuid: member.uuid, content }));
+  if (snapshot && mobileMccOffice) bindOffice(snapshot, render, sendOfficeDirectMessage, openOfficeGroup);
   document.querySelector("#mobile-mcc-config-btn")?.addEventListener("click", () => {
     mobileMccShowConfig = !mobileMccShowConfig;
     render();

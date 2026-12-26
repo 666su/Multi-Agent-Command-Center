@@ -38,6 +38,7 @@ export interface DesktopExtensionContext {
   modalOverlayClass(): string;
   showToast(message: string): void;
   sendOfficeMessage?(member: AccountKey, content: string): Promise<boolean>;
+  openOfficeGroup?(groupId: string): Promise<void>;
 }
 
 export interface DesktopExtensionRailItem {

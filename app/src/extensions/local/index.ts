@@ -101,13 +101,13 @@ const tab: DesktopExtensionTab = {
 const extension: DesktopExtension = {
   id: "command-center",
   desktopTabs: [tab],
-  preservedInputIds: ["mcc-office-draft"],
+  preservedInputIds: ["mcc-office-draft", "mcc-office-search"],
   bindEvents(ctx) {
     document.querySelector("#mcc-cc-office-toggle")?.addEventListener("click", () => {
       showOffice = !showOffice;
       ctx.rerender();
     });
-    if (ctx.sendOfficeMessage) bindOffice(ctx.snapshot, ctx.rerender, ctx.sendOfficeMessage);
+    if (ctx.sendOfficeMessage) bindOffice(ctx.snapshot, ctx.rerender, ctx.sendOfficeMessage, ctx.openOfficeGroup);
     const save = document.querySelector<HTMLButtonElement>("#mcc-cc-save");
     save?.addEventListener("click", () => {
       const url = (document.querySelector<HTMLInputElement>("#mcc-cc-url")?.value || "").trim() || DEFAULT_URL;

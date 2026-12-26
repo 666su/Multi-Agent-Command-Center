@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test:office": "node --test tests/office-model.test.mjs tests/office-render.test.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
