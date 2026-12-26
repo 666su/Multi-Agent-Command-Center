@@ -28,6 +28,63 @@ export const PLATFORM_URLS = {
 };
 
 /**
+ * Resolve existing filesystem ancestors, including symlinks/junctions, even
+ * before a new profile directory has been created. Never silently ignore a
+ * dangling link or access error.
+ */
+function canonicalDirectory(p) {
+  const absolute = path.resolve(p);
+  try {
+    fs.lstatSync(absolute);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    const parent = path.dirname(absolute);
+    if (parent === absolute) throw err;
+    return path.join(canonicalDirectory(parent), path.basename(absolute));
+  }
+  const real = fs.realpathSync.native(absolute);
+  if (!fs.statSync(real).isDirectory()) throw new Error('browser profile path must be a directory');
+  return real;
+}
+
+function containsDirectory(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+}
+
+function overlaps(a, b) {
+  return containsDirectory(a, b) || containsDirectory(b, a);
+}
+
+/**
+ * Guard browser login-state separation. A profile must belong to one account;
+ * sharing or nesting paths risks shared cookies, local storage and locked files.
+ * A null accountId is used to validate a custom path before account creation.
+ */
+export function assertProfileIsolation(db, dataDir, accountId, configuredDir) {
+  const root = path.resolve(dataDir, 'browser-profiles');
+  const canonicalRoot = canonicalDirectory(root);
+  const defaultDir = accountId ? path.join(root, accountId) : null;
+  if (!configuredDir && !defaultDir) return null;
+  const raw = configuredDir || defaultDir;
+  const dir = canonicalDirectory(raw);
+  const ownManaged = accountId ? path.join(canonicalRoot, accountId) : null;
+  if (defaultDir && path.relative(defaultDir, path.resolve(raw)) === '' &&
+      path.relative(ownManaged, dir) !== '') {
+    throw new Error('managed browser profile directory resolves outside its account-specific location');
+  }
+  if (overlaps(canonicalRoot, dir) && (!ownManaged || path.relative(ownManaged, dir) !== '')) {
+    throw new Error('browser profile path overlaps the managed profiles directory');
+  }
+  for (const row of db.prepare('SELECT id, profile_dir FROM accounts').all()) {
+    if (row.id === accountId) continue;
+    const other = canonicalDirectory(row.profile_dir || path.join(root, row.id));
+    if (overlaps(dir, other)) throw new Error('browser profile directory conflicts with another account');
+  }
+  return dir;
+}
+
+/**
  * Open a Chromium-family browser with an isolated profile directory.
  * This is a real browser profile (cookies/storage isolated by the browser),
  * but it is NOT an automation/Agent execution channel.

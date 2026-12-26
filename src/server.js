@@ -16,7 +16,7 @@ import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, agentHealthCheck, resolveDshPath,
 } from './agents.js';
 import { listArtifacts, openArtifactDownload } from './artifacts.js';
-import { openBrowserProfile, PLATFORM_URLS } from './browser.js';
+import { openBrowserProfile, PLATFORM_URLS, assertProfileIsolation } from './browser.js';
 import { listAudit, writeAudit } from './audit.js';
 import { redactDeep } from './redact.js';
 import { now, ensureDir } from './util.js';
@@ -172,6 +172,7 @@ export async function createApp(options = {}) {
     // ---- accounts ----
     'GET /api/accounts': async (ctx) => listAccounts(db, ctx.query),
     'POST /api/accounts': async (ctx) => {
+      if (ctx.body.profileDir) assertProfileIsolation(db, dataDir, null, String(ctx.body.profileDir));
       const account = createAccount(db, ctx.body);
       writeAudit(db, { action: 'account.create', target: account.id, detail: { platform: account.platform, name: account.name } });
       return account;
@@ -182,6 +183,7 @@ export async function createApp(options = {}) {
       return account;
     },
     'PATCH /api/accounts/:id': async (ctx) => {
+      if (ctx.body.profileDir !== undefined) assertProfileIsolation(db, dataDir, ctx.params.id, ctx.body.profileDir ? String(ctx.body.profileDir) : null);
       const account = updateAccount(db, ctx.params.id, ctx.body);
       writeAudit(db, { action: 'account.update', target: ctx.params.id, detail: Object.keys(ctx.body) });
       return account;
@@ -206,13 +208,10 @@ export async function createApp(options = {}) {
       const account = getAccount(db, ctx.params.id);
       if (!account) throw new Error('account not found');
       if (account.enabled === false) throw new Error('account is disabled');
-      let profileDir = account.profile_dir;
-      if (!profileDir) {
-        profileDir = path.join(dataDir, 'browser-profiles', account.id);
-        updateAccount(db, account.id, { profileDir });
-      }
+      const profileDir = assertProfileIsolation(db, dataDir, account.id, account.profile_dir);
       const url = ctx.body.url || PLATFORM_URLS[account.platform] || null;
       const result = openBrowserProfile({ profileDir, url });
+      if (!account.profile_dir) updateAccount(db, account.id, { profileDir });
       writeAudit(db, { action: 'account.open', target: account.id, detail: { url: result.url, profileDir: result.profileDir } });
       return result;
     },
