@@ -1,4 +1,4 @@
-import type { ManagerSnapshot } from "../types";
+import type { AccountKey, ManagerSnapshot } from "../types";
 
 export interface DesktopExtensionHost {
   rerender(): void;
@@ -37,6 +37,7 @@ export interface DesktopExtensionContext {
   escapeHtml(value: string): string;
   modalOverlayClass(): string;
   showToast(message: string): void;
+  sendOfficeMessage?(member: AccountKey, content: string): Promise<boolean>;
 }
 
 export interface DesktopExtensionRailItem {

@@ -51,6 +51,7 @@ if (typeof window !== "undefined") {
   });
 }
 import "./styles.css";
+import { renderOffice, bindOffice, refreshOfficeStream } from "./office";
 import {
   attachLiquidLens,
   animateModalMorphClose,
@@ -2881,6 +2882,7 @@ let mobileGroupListOpen = false;
   const MCC_MOBILE_TOKEN_KEY = "mcc.commandCenter.token";
   const MCC_MOBILE_DEFAULT_URL = "http://YOUR_SERVER/";
   let mobileMccShowConfig = false;
+  let mobileMccOffice = false;
   let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
@@ -3895,6 +3897,7 @@ function buildDesktopExtensionContext(state: ManagerSnapshot): DesktopExtensionC
       rerenderPreservingScroll();
     },
     rerender: rerenderPreservingScroll,
+    sendOfficeMessage: (member, content) => callCommand("send_direct_message", { providerId: member.providerId, uuid: member.uuid, content }),
     syncOverlay: syncDesktopOverlayActive,
     async closeHostModal() {
       await setModal({ kind: "none" });
@@ -15617,19 +15620,22 @@ function renderConflictsHtml(state: ManagerSnapshot): string {
       </div>`;
   }
 
-  function renderMobileCommandCenterTab(): string {
+  function renderMobileCommandCenterTab(state: ManagerSnapshot): string {
     const hasToken = Boolean(mobileMccGetToken());
     const showConfig = mobileMccShowConfig || !hasToken;
     return `
       <div class="mobile-im-header wx-mob-header">
         <div class="mobile-im-title">${tHtml("指挥中心")}</div>
         <div class="mobile-im-header-actions">
-          <button id="mobile-mcc-config-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("连接设置")}">${tHtml(showConfig && hasToken ? "返回" : "连接设置")}</button>
+          <button id="mobile-mcc-office-toggle" class="ghost-icon-btn" type="button">${mobileMccOffice ? "任务中心" : "3D 办公室"}</button>
+          ${mobileMccOffice ? "" : `<button id="mobile-mcc-config-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("连接设置")}">${tHtml(showConfig && hasToken ? "返回" : "连接设置")}</button>`}
         </div>
       </div>
       <div class="mobile-im-scroll" style="padding:8px 10px 12px;">
         ${
-          showConfig
+          mobileMccOffice
+            ? renderOffice(state)
+            : showConfig
             ? renderMobileMccConfig()
             : `<iframe id="mobile-mcc-frame" src="${escapeHtml(mobileMccBuildFrameUrl())}" title="Multi-Agent Command Center" style="display:block;width:100%;height:calc(100vh - 132px);min-height:60vh;border:0;border-radius:12px;background:#0e1117;"></iframe>`
         }
@@ -19874,7 +19880,7 @@ function render(): void {
             : mobileTab === "me"
               ? renderMobileMeTab(snapshot)
               : mobileTab === "command"
-                ? renderMobileCommandCenterTab()
+                ? renderMobileCommandCenterTab(snapshot)
                 : renderMobileContactsTab(snapshot);
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell wx-mobile">
@@ -20906,6 +20912,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector("#mobile-mcc-office-toggle")?.addEventListener("click", () => {
+    mobileMccOffice = !mobileMccOffice;
+    render();
+  });
+  if (snapshot && mobileMccOffice) bindOffice(snapshot, render, (member, content) => callCommand("send_direct_message", { providerId: member.providerId, uuid: member.uuid, content }));
   document.querySelector("#mobile-mcc-config-btn")?.addEventListener("click", () => {
     mobileMccShowConfig = !mobileMccShowConfig;
     render();
@@ -32854,6 +32865,10 @@ async function bootstrap(): Promise<void> {
       (group ?? chat)?.messages.find((entry) => entry.id === id) ??
       chat?.archivedTopics?.flatMap((topic) => topic.messages).find((entry) => entry.id === id);
     if (!message || !["streaming", "queued", "sending"].includes(message.status)) return;
+    if (document.querySelector(".mcc-office")) {
+      refreshOfficeStream(snapshot);
+      return;
+    }
     const container = document.querySelector<HTMLElement>(
       `.group-messages[data-chat-scroll-key="${CSS.escape(key)}"]`
     );
