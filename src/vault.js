@@ -60,7 +60,7 @@ function runDpapi(action, base64Input) {
   return out;
 }
 
-function loadAesKey() {
+function loadAesKey({ create = true } = {}) {
   const envKey = process.env.MCC_VAULT_KEY;
   if (envKey) {
     const buf = Buffer.from(envKey, 'base64');
@@ -71,10 +71,19 @@ function loadAesKey() {
   try {
     const buf = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'base64');
     if (buf.length === 32) return buf;
-  } catch { /* create below */ }
+    throw new Error('invalid vault key file; restore the original key');
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+    if (!create) throw new Error('vault key is missing; restore the original key');
+  }
   const key = crypto.randomBytes(32);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, key.toString('base64'), { mode: 0o600, encoding: 'utf8' });
+  try {
+    fs.writeFileSync(file, key.toString('base64'), { mode: 0o600, encoding: 'utf8', flag: 'wx' });
+  } catch (err) {
+    if (err?.code === 'EEXIST') return loadAesKey({ create: false });
+    throw err;
+  }
   try { fs.chmodSync(file, 0o600); } catch { /* ignore */ }
   return key;
 }
@@ -94,7 +103,7 @@ function unprotectAes(payload) {
   const iv = raw.subarray(0, 12);
   const tag = raw.subarray(12, 28);
   const ciphertext = raw.subarray(28);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', loadAesKey(), iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', loadAesKey({ create: false }), iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
@@ -121,4 +130,16 @@ export function unprotectSecret(cipherText) {
   if (process.platform !== 'win32') throw new Error('unsupported ciphertext format');
   const base64 = runDpapi('unprotect', value);
   return Buffer.from(base64, 'base64').toString('utf8');
+}
+
+// Mark encrypted text fields separately so old rows remain readable without a destructive migration.
+const FIELD_PREFIX = 'mcc-field-v1:';
+export function protectField(value) {
+  return value == null ? null : FIELD_PREFIX + protectSecret(String(value));
+}
+export function isProtectedField(value) {
+  return typeof value === 'string' && value.startsWith(FIELD_PREFIX);
+}
+export function unprotectField(value) {
+  return isProtectedField(value) ? unprotectSecret(value.slice(FIELD_PREFIX.length)) : value;
 }

@@ -15,7 +15,7 @@ import {
 import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, agentHealthCheck, resolveDshPath,
 } from './agents.js';
-import { listArtifacts, resolveArtifactDownload } from './artifacts.js';
+import { listArtifacts, openArtifactDownload } from './artifacts.js';
 import { openBrowserProfile, PLATFORM_URLS } from './browser.js';
 import { listAudit, writeAudit } from './audit.js';
 import { redactDeep } from './redact.js';
@@ -287,8 +287,8 @@ export async function createApp(options = {}) {
     // ---- artifacts ----
     'GET /api/artifacts': async (ctx) => listArtifacts(db, ctx.query.taskId || null),
     'GET /api/artifacts/:id/download': async (ctx) => {
-      const { artifact, absPath } = resolveArtifactDownload(db, ctx.params.id);
-      return { __file: absPath, filename: artifact.rel_path.split('/').pop() || 'artifact' };
+      const { artifact, absPath, fd, size } = openArtifactDownload(db, ctx.params.id);
+      return { __file: absPath, fd, size, filename: artifact.rel_path.split('/').pop() || 'artifact' };
     },
 
     // ---- dsh sessions / audit / workflows ----
@@ -385,13 +385,24 @@ export async function createApp(options = {}) {
         const result = await route.handler({ params: route.params, query, body, req });
         if (result && result.__file) {
           const filePath = result.__file;
-          const stat = fs.statSync(filePath);
-          res.writeHead(200, {
-            'Content-Type': 'application/octet-stream',
-            'Content-Length': stat.size,
-            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`,
-          });
-          fs.createReadStream(filePath).pipe(res);
+          let stream;
+          try {
+            stream = fs.createReadStream(filePath, { fd: result.fd, autoClose: true });
+            res.writeHead(200, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': result.size,
+              'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(result.filename)}`,
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            });
+            stream.on('error', () => res.destroy());
+            res.on('close', () => stream.destroy());
+            stream.pipe(res);
+          } catch (err) {
+            if (stream) stream.destroy();
+            else fs.closeSync(result.fd);
+            throw err;
+          }
           return;
         }
         return sendJson(res, 200, result ?? { ok: true });
